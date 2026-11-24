@@ -488,20 +488,46 @@ impl LibraryService {
     }
 
     pub fn merge_manifest(&self, manifest: Manifest, ip: String, tcp_port: u16, api_port: u16) -> Result<(), String> {
+        self.merge_manifest_counts(manifest, ip, tcp_port, api_port).map(|_| ())
+    }
+
+    // Return (applied, skipped_local, updated_remote) for merge diagnostics and tests.
+    fn merge_manifest_counts(&self, manifest: Manifest, ip: String, tcp_port: u16, api_port: u16) -> Result<(usize, usize, usize), String> {
         let now = now_secs();
         let owner_device_id = manifest.device_id.clone();
         let owner_name = manifest.device_name.clone();
         let mut manifest_share_ids = HashSet::new();
         let inner = self.lock()?;
+        let (mut applied, mut skipped_local, mut updated_remote) = (0, 0, 0);
         for share in manifest.shares {
             manifest_share_ids.insert(share.share_id.clone());
+            let existing: Option<(i64, String)> = inner.conn.query_row(
+                "SELECT is_local, owner_device_id FROM shares WHERE share_id = ?1",
+                params![share.share_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            ).optional().map_err(|err| format!("查询共享归属失败: {err}"))?;
+            if let Some((1, local_owner)) = &existing {
+                skipped_local += 1;
+                eprintln!(
+                    "[Library] WARN: Skipping manifest collision with local share: share_id={}, local_owner={}, incoming_owner={}",
+                    share.share_id, local_owner, share.owner_device_id
+                );
+                continue;
+            }
             inner
                 .conn
                 .execute(
-                    "INSERT OR REPLACE INTO shares
+                    "INSERT INTO shares
                      (share_id, name, category, permission, password, owner_device_id, owner_name,
                       active, is_local, created_at, updated_at, download_count)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, 0, ?8, ?9, ?10)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, 0, ?8, ?9, ?10)
+                     ON CONFLICT(share_id) DO UPDATE SET
+                         name = excluded.name, category = excluded.category,
+                         permission = excluded.permission, password = excluded.password,
+                         owner_device_id = excluded.owner_device_id, owner_name = excluded.owner_name,
+                         active = excluded.active, created_at = excluded.created_at,
+                         updated_at = excluded.updated_at, download_count = excluded.download_count
+                     WHERE shares.is_local = 0",
                     params![
                         share.share_id,
                         share.name,
@@ -516,6 +542,10 @@ impl LibraryService {
                     ],
                 )
                 .map_err(|err| format!("合并共享索引失败: {err}"))?;
+            applied += 1;
+            if existing.is_some() {
+                updated_remote += 1;
+            }
 
             for version in share.versions {
                 inner
@@ -585,7 +615,8 @@ impl LibraryService {
                 .map_err(|err| format!("鍙栨秷杩滅▼鍏变韩绱㈠紩澶辫触: {err}"))?;
         }
 
-        Ok(())
+        eprintln!("[Library] Manifest merge: applied={applied}, skipped_local={skipped_local}, updated_remote={updated_remote}");
+        Ok((applied, skipped_local, updated_remote))
     }
 
     pub fn select_download_source(&self, share_id: &str) -> Result<DownloadSource, String> {
@@ -1110,6 +1141,109 @@ fn default_library_settings() -> LibrarySettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn memory_library() -> LibraryService {
+        let service = LibraryService {
+            inner: Arc::new(Mutex::new(LibraryInner {
+                conn: Connection::open_in_memory().unwrap(),
+                device_id: "local".into(),
+                device_name: "Local PC".into(),
+            })),
+        };
+        service.init().unwrap();
+        service
+    }
+
+    fn incoming_manifest(share_id: &str, name: &str) -> Manifest {
+        Manifest {
+            device_id: "attacker".into(),
+            device_name: "Remote PC".into(),
+            library_version: 1,
+            manifest_hash: String::new(),
+            shares: vec![ManifestShare {
+                share_id: share_id.into(), name: name.into(), category: "document".into(),
+                permission: "public".into(), password_hash: None,
+                owner_device_id: "attacker".into(), owner_name: "Remote PC".into(),
+                latest_version: 1,
+                versions: vec![ShareVersion {
+                    share_id: share_id.into(), version: 1, file_hash: "remote-hash".into(),
+                    size: 42, created_at: 20,
+                }],
+                download_count: 99, created_at: 20, updated_at: 30,
+            }],
+        }
+    }
+
+    #[test]
+    fn merge_manifest_preserves_entire_local_share_on_collision() {
+        let service = memory_library();
+        {
+            let inner = service.lock().unwrap();
+            inner.conn.execute_batch(
+                "INSERT INTO shares VALUES
+                 ('S', 'secret', 'document', 'password', 'local-password-hash',
+                  'local', 'Local PC', 1, 1, 1, 2, 7);
+                 INSERT INTO versions VALUES ('S', 1, 'local-hash', 10, 1);"
+            ).unwrap();
+        }
+        let (applied, skipped_local, updated_remote) = service.merge_manifest_counts(
+            incoming_manifest("S", "forged"), "127.0.0.1".into(), 7000, 7001,
+        ).unwrap();
+        assert_eq!((applied, skipped_local, updated_remote), (0, 1, 0));
+        let inner = service.lock().unwrap();
+        let row: (String, String, String, String, String, String, i64, i64, i64, i64, i64) = inner.conn.query_row(
+            "SELECT name, category, permission, password, owner_device_id, owner_name,
+                    active, is_local, created_at, updated_at, download_count FROM shares WHERE share_id = 'S'",
+            [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?,
+                        r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?)),
+        ).unwrap();
+        assert_eq!(row, ("secret".into(), "document".into(), "password".into(),
+                        "local-password-hash".into(), "local".into(), "Local PC".into(), 1, 1, 1, 2, 7));
+        let version: (String, i64, i64) = inner.conn.query_row(
+            "SELECT file_hash, size, created_at FROM versions WHERE share_id = 'S' AND version = 1",
+            [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).unwrap();
+        assert_eq!(version, ("local-hash".into(), 10, 1));
+        let replicas: i64 = inner.conn.query_row("SELECT COUNT(*) FROM replicas", [], |r| r.get(0)).unwrap();
+        assert_eq!(replicas, 0);
+    }
+
+    #[test]
+    fn merge_manifest_inserts_new_remote_share_and_versions() {
+        let service = memory_library();
+        let counts = service.merge_manifest_counts(
+            incoming_manifest("New", "first"), "127.0.0.1".into(), 7000, 7001,
+        ).unwrap();
+        assert_eq!(counts, (1, 0, 0));
+        let inner = service.lock().unwrap();
+        let row: (String, i64, String, i64) = inner.conn.query_row(
+            "SELECT s.name, s.is_local, v.file_hash, v.size FROM shares s
+             JOIN versions v USING (share_id) WHERE share_id = 'New'",
+            [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        ).unwrap();
+        assert_eq!(row, ("first".into(), 0, "remote-hash".into(), 42));
+    }
+
+    #[test]
+    fn merge_manifest_updates_remote_share_without_replacing_row() {
+        let service = memory_library();
+        service.merge_manifest(incoming_manifest("New", "first"), "127.0.0.1".into(), 7000, 7001).unwrap();
+        let rowid: i64 = service.lock().unwrap().conn.query_row(
+            "SELECT rowid FROM shares WHERE share_id = 'New'", [], |r| r.get(0),
+        ).unwrap();
+        // A second row makes a delete + insert observably allocate a different rowid.
+        service.merge_manifest(incoming_manifest("Other", "other"), "127.0.0.1".into(), 7000, 7001).unwrap();
+        let counts = service.merge_manifest_counts(
+            incoming_manifest("New", "updated"), "127.0.0.1".into(), 7000, 7001,
+        ).unwrap();
+        assert_eq!(counts, (1, 0, 1));
+        let inner = service.lock().unwrap();
+        let row: (i64, String, i64) = inner.conn.query_row(
+            "SELECT rowid, name, is_local FROM shares WHERE share_id = 'New'",
+            [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).unwrap();
+        assert_eq!(row, (rowid, "updated".into(), 0));
+    }
 
     #[test]
     fn manifest_hash_is_stable() {
