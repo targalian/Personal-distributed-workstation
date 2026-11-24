@@ -434,7 +434,7 @@
     "/api/station/bootstrap-token": {
       "get": {
         "summary": "Bootstrap Token",
-        "description": "S1: mesh token 引导端点 — Station 间无注册链路, 非 Secretary\n节点启动选举时从此处拉取信任根并持久化 (与注册下发同一\n信任假设: 能触及本端口的局域网成员视为内网成员)。",
+        "description": "S1: Station mesh token 引导端点。\n\n多用户模式仅向已认证的 boss 返回 mesh token；未配置用户时\n保留局域网引导兼容行为。新节点需预置可信 token，认证失败时\n由管理员人工同步；此端点不提供节点注册或 token 轮换协议。",
         "operationId": "bootstrap_token_api_station_bootstrap_token_get",
         "responses": {
           "200": {

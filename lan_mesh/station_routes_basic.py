@@ -277,11 +277,19 @@ def build_basic_routes(controller) -> APIRouter:
         }
 
     @router.get("/api/station/bootstrap-token")
-    async def bootstrap_token():
-        """S1: mesh token 引导端点 — Station 间无注册链路, 非 Secretary
-        节点启动选举时从此处拉取信任根并持久化 (与注册下发同一
-        信任假设: 能触及本端口的局域网成员视为内网成员)。
+    async def bootstrap_token(request: Request):
+        """S1: Station mesh token 引导端点。
+
+        多用户模式仅向已认证的 boss 返回 mesh token；未配置用户时
+        保留局域网引导兼容行为。新节点需预置可信 token，认证失败时
+        由管理员人工同步；此端点不提供节点注册或 token 轮换协议。
         """
+        from .station_routes_common import resolve_role, users_configured
+        auth_header = request.headers.get("Authorization", "")
+        identity = resolve_role(auth_header[7:]) if auth_header.startswith("Bearer ") else None
+        if users_configured() and not (identity and identity["role"] == "boss"):
+            logger.warning("[Station] bootstrap-token 拒绝: 需要有效的 boss 身份")
+            return JSONResponse(status_code=401, content={"detail": "需要 mesh token 或 boss 身份"})
         from .auth import get_mesh_token
         return {"mesh_token": get_mesh_auth_token() or get_mesh_token()}
 

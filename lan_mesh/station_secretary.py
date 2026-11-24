@@ -300,8 +300,9 @@ class StationSecretaryMixin:
     def _converge_mesh_token(self, target_ip: str = "", target_port: int = 0):
         """S1: 从 Secretary 拉取 mesh token 收敛加密信任根。
 
-        Station 间无注册链路 (注册仅 Worker 用), 非 Secretary 节点
-        在此处引导拉取并持久化; 与注册下发同一信任假设 (LAN 成员)。
+        Station 间无注册链路 (注册仅 Worker 用)。多用户模式需预置
+        Secretary 接受的可信 token；401/403 时保留本地 token 并提示
+        管理员人工同步，不尝试绕过认证或自动轮换。
         E4: 支持直接传入目标 (冲突仲裁时 DB 角色可能尚未刷新)。
         """
         from .auth import save_mesh_token
@@ -321,6 +322,12 @@ class StationSecretaryMixin:
             resp = http_get(
                 f"http://{ip}:{port}"
                 "/api/station/bootstrap-token", timeout=10)
+            if resp is not None and resp.status_code in (401, 403):
+                logger.warning(
+                    "[Station] bootstrap-token 收敛被拒绝 (HTTP %s): "
+                    "请管理员人工同步可信 mesh token；本地 token 保持不变",
+                    resp.status_code)
+                return
             token = (resp.json() or {}).get("mesh_token", "")
             if token and token != self._mesh_token:
                 if save_mesh_token(token):
