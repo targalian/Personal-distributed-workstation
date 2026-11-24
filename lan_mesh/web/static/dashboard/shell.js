@@ -277,7 +277,13 @@ function showUpgradeBanner(d){
   const txt=document.getElementById('upgrade-banner-text');
   if(!banner||!txt)return;
   const who=d.from_name||'其他主机';
-  txt.innerHTML=`<b>${who}</b> 版本领先 <code style="font-size:12px">${d.commit||''}</code>${d.note?` — ${d.note}`:''}, 建议本机尽快升级`;
+  const name=document.createElement('b');
+  name.textContent=who;
+  const commit=document.createElement('code');
+  commit.style.fontSize='12px';
+  commit.textContent=String(d.commit||'').slice(0,40);
+  txt.replaceChildren(name,document.createTextNode(' 版本领先 '),commit,
+    document.createTextNode(`${d.note?` — ${d.note}`:''}, 建议本机尽快升级`));
   banner.style.display='flex';
   showToast(`⬆️ 收到升级提醒: ${who} 版本领先`,'info');
 }

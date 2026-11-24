@@ -14,6 +14,79 @@ import lan_mesh.version as version
 ROOT=Path(__file__).resolve().parents[1]
 
 
+def _run_upgrade_banner(assertions):
+    node=shutil.which('node')
+    if not node:pytest.skip('Node.js is required for DOM regression validation')
+    shell=(ROOT/'lan_mesh/web/static/dashboard/shell.js').read_text(encoding='utf-8')
+    harness=r"""
+const assert=require('node:assert/strict');
+class Element {
+  constructor(tag){this.tagName=tag;this.children=[];this.style={};this.value='';
+    this.classList={add(){},remove(){}};}
+  set innerHTML(value){throw new Error('Unexpected HTML parsing: '+value);}
+  set textContent(value){this.value=String(value);this.children=[];}
+  get textContent(){return this.value+this.children.map(c=>c.textContent).join('');}
+  appendChild(child){this.children.push(child);}
+  replaceChildren(...children){this.value='';this.children=children;}
+}
+const elements=Object.fromEntries(['upgrade-banner','upgrade-banner-text','toast-container']
+  .map(id=>[id,new Element('div')]));
+const document={querySelectorAll:()=>[],getElementById:id=>elements[id],createElement:tag=>new Element(tag),
+  createTextNode:text=>{const node=new Element('#text');node.textContent=text;return node;}};
+const requestAnimationFrame=fn=>fn();
+const setTimeout=()=>{};
+"""
+    result=subprocess.run([node],input=harness+shell+'\n'+assertions,text=True,
+                          encoding='utf-8',capture_output=True,timeout=10)
+    assert result.returncode==0,result.stderr
+
+
+def test_upgrade_banner_has_no_html_sink():
+    shell=(ROOT/'lan_mesh/web/static/dashboard/shell.js').read_text(encoding='utf-8')
+    body=shell.split('function showUpgradeBanner(d){',1)[1].split('\n}',1)[0]
+    assert 'innerHTML' not in body
+    assert 'insertAdjacentHTML' not in body
+    assert 'esc(' not in body
+
+
+def test_upgrade_banner_treats_all_notice_fields_as_text():
+    _run_upgrade_banner(r"""
+const payload='<img src=x onerror=alert(1)>';
+showUpgradeBanner({from_name:payload,commit:payload,note:payload});
+const text=elements['upgrade-banner-text'];
+assert.equal(text.children[0].textContent,payload);
+assert.equal(text.children[2].textContent,payload);
+assert.ok(text.children[3].textContent.includes(payload));
+assert.deepEqual(text.children.map(c=>c.tagName),['b','#text','code','#text']);
+""")
+
+
+def test_upgrade_banner_preserves_normal_display_and_replaces_previous_notice():
+    _run_upgrade_banner(r"""
+showUpgradeBanner({from_name:'old',commit:'old',note:'old'});
+showUpgradeBanner({from_name:'host-b',commit:'abc123',note:'release'});
+const text=elements['upgrade-banner-text'];
+assert.equal(text.textContent,'host-b 版本领先 abc123 — release, 建议本机尽快升级');
+assert.equal(elements['upgrade-banner'].style.display,'flex');
+assert.equal(text.children[2].style.fontSize,'12px');
+showUpgradeBanner({commit:'a'.repeat(50)});
+assert.equal(text.textContent,'其他主机 版本领先 '+'a'.repeat(40)+', 建议本机尽快升级');
+showUpgradeBanner({commit:123});
+assert.equal(text.children[2].textContent,'123');
+""")
+
+
+def test_upgrade_banner_toast_preserves_literal_text():
+    _run_upgrade_banner(r"""
+const who='<img src=x onerror=alert(1)> & host-b';
+showUpgradeBanner({from_name:who});
+const toast=elements['toast-container'].children[0];
+assert.equal(toast.textContent,'⬆️ 收到升级提醒: '+who+' 版本领先');
+assert.equal(toast.children.length,0);
+assert.equal(toast.className,'toast info');
+""")
+
+
 def test_dashboard_markup_and_business_sources_are_preserved():
     expected=json.loads((Path(__file__).parent/'fixtures/dashboard_source_contract.json').read_text(encoding='utf-8'))
     html=(ROOT/'lan_mesh/web/templates/dashboard.html').read_text(encoding='utf-8')
