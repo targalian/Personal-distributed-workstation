@@ -14,20 +14,29 @@ import lan_mesh.version as version
 ROOT=Path(__file__).resolve().parents[1]
 
 
-def test_p2p_sender_names_are_escaped_in_messages_and_toasts():
+def test_p2p_sender_names_are_escaped_in_messages_and_literal_in_toasts():
     node=shutil.which('node')
     if not node:pytest.skip('Node.js is required for P2P regression validation')
     directory=ROOT/'lan_mesh/web/static/dashboard'
     station=(directory/'station.js').read_text(encoding='utf-8')
+    shell=(directory/'shell.js').read_text(encoding='utf-8')
     p2p=(directory/'p2p.js').read_text(encoding='utf-8')
     from lan_mesh.dashboard_assets import DASHBOARD_MODULES
     assert DASHBOARD_MODULES.index('station.js') < DASHBOARD_MODULES.index('p2p.js')
     harness=r"""
 const assert=require('node:assert/strict');
 const messages={children:[],querySelector:()=>null,appendChild(child){this.children.push(child);}};
-const document={getElementById:()=>messages,createElement:()=>({})};
-const toasts=[];
-const showToast=(message,type)=>toasts.push({message,type});
+const toasts={children:[],appendChild(child){this.children.push(child);}};
+const document={querySelectorAll:()=>[],
+  getElementById:id=>id==='toast-container'?toasts:messages,
+  createElement:()=>({classList:{add(){},remove(){}},
+    set innerHTML(value){
+      assert.ok(!this.className.startsWith('toast '),'Toast must not parse HTML');
+      this.html=value;
+    },
+    get innerHTML(){return this.html;}})};
+const requestAnimationFrame=fn=>fn();
+const setTimeout=()=>{};
 """
     assertions=r"""
 const payload='<svg onload=alert(1)> & "host"';
@@ -59,14 +68,19 @@ const count=messages.children.length;
 onP2PChatMessage(incoming);
 assert.equal(messages.children.length,count+1);
 assert.equal(messages.children.at(-1).innerHTML,escaped+meta(escaped));
-assert.equal(toasts.length,0);
+assert.equal(toasts.children.length,0);
 p2pCurrentTarget='other';
-onP2PChatMessage(incoming);
-assert.deepEqual(toasts.pop(),{message:'📡 收到来自 '+escaped+' 的消息',type:'info'});
+for(const name of [payload,'R&D','R&amp;D']){
+  onP2PChatMessage({...incoming,from_name:name});
+  const toast=toasts.children.pop();
+  assert.equal(toast.textContent,'📡 收到来自 '+name+' 的消息');
+  assert.equal(toast.className,'toast info');
+  assert.equal(toast.innerHTML,undefined);
+}
 onP2PChatMessage({...incoming,from_name:''});
-assert.equal(toasts.pop().message,'📡 收到来自 未知主机 的消息');
+assert.equal(toasts.children.pop().textContent,'📡 收到来自 未知主机 的消息');
 """
-    result=subprocess.run([node],input=harness+station+'\n'+p2p+'\n'+assertions,
+    result=subprocess.run([node],input=harness+shell+'\n'+station+'\n'+p2p+'\n'+assertions,
                           text=True,encoding='utf-8',capture_output=True,timeout=10)
     assert result.returncode==0,result.stderr
 

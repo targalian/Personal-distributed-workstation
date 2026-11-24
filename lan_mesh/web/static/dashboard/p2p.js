@@ -69,7 +69,7 @@ function onP2PChatMessage(data){
   if(targetId===p2pCurrentTarget){
     appendP2PMessage(data);
   }else{
-    showToast(`📡 收到来自 ${esc(data.from_name||'未知主机')} 的消息`,'info');
+    showToast(`📡 收到来自 ${data.from_name||'未知主机'} 的消息`,'info');
   }
 }
 async function sendP2PMessage(){
