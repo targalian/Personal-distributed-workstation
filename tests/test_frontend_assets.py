@@ -14,6 +14,63 @@ import lan_mesh.version as version
 ROOT=Path(__file__).resolve().parents[1]
 
 
+def test_p2p_sender_names_are_escaped_in_messages_and_toasts():
+    node=shutil.which('node')
+    if not node:pytest.skip('Node.js is required for P2P regression validation')
+    directory=ROOT/'lan_mesh/web/static/dashboard'
+    station=(directory/'station.js').read_text(encoding='utf-8')
+    p2p=(directory/'p2p.js').read_text(encoding='utf-8')
+    from lan_mesh.dashboard_assets import DASHBOARD_MODULES
+    assert DASHBOARD_MODULES.index('station.js') < DASHBOARD_MODULES.index('p2p.js')
+    harness=r"""
+const assert=require('node:assert/strict');
+const messages={children:[],querySelector:()=>null,appendChild(child){this.children.push(child);}};
+const document={getElementById:()=>messages,createElement:()=>({})};
+const toasts=[];
+const showToast=(message,type)=>toasts.push({message,type});
+"""
+    assertions=r"""
+const payload='<svg onload=alert(1)> & "host"';
+const escaped='&lt;svg onload=alert(1)&gt; &amp; &quot;host&quot;';
+const timestamp=1700000000;
+const meta=name=>'<div class="msg-meta">'+name+' · '+fmtTime(timestamp)+'</div>';
+const incoming={direction:'in',from_device_id:'peer',from_name:payload,content:payload,timestamp};
+appendP2PMessage(incoming);
+assert.equal(messages.children.at(-1).innerHTML,escaped+meta(escaped));
+assert.equal(messages.children.at(-1).className,'chat-msg assistant');
+assert.ok(!messages.children.at(-1).innerHTML.includes('<svg'));
+appendP2PMessage({...incoming,direction:'out'});
+assert.equal(messages.children.at(-1).innerHTML,escaped+meta('本机'));
+assert.equal(messages.children.at(-1).className,'chat-msg user');
+appendP2PMessage({...incoming,from_name:''});
+assert.equal(messages.children.at(-1).innerHTML,escaped+meta('对方'));
+appendP2PMessage({...incoming,type:'system'});
+assert.equal(messages.children.at(-1).innerHTML,escaped);
+for(const status of ['success',payload]){
+  appendP2PMessage({...incoming,type:'file',filename:payload,size:1024,status});
+  const html=messages.children.at(-1).innerHTML;
+  assert.ok(html.includes('<span class="file-name">'+escaped+'</span>'));
+  assert.ok(html.endsWith(meta(escaped)));
+  assert.ok(html.includes(status==='success'?'✅':'❌'));
+  assert.ok(!html.includes('<svg'));
+}
+p2pCurrentTarget='peer';
+const count=messages.children.length;
+onP2PChatMessage(incoming);
+assert.equal(messages.children.length,count+1);
+assert.equal(messages.children.at(-1).innerHTML,escaped+meta(escaped));
+assert.equal(toasts.length,0);
+p2pCurrentTarget='other';
+onP2PChatMessage(incoming);
+assert.deepEqual(toasts.pop(),{message:'📡 收到来自 '+escaped+' 的消息',type:'info'});
+onP2PChatMessage({...incoming,from_name:''});
+assert.equal(toasts.pop().message,'📡 收到来自 未知主机 的消息');
+"""
+    result=subprocess.run([node],input=harness+station+'\n'+p2p+'\n'+assertions,
+                          text=True,encoding='utf-8',capture_output=True,timeout=10)
+    assert result.returncode==0,result.stderr
+
+
 def _run_upgrade_banner(assertions):
     node=shutil.which('node')
     if not node:pytest.skip('Node.js is required for DOM regression validation')

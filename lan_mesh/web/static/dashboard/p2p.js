@@ -58,7 +58,7 @@ function appendP2PMessage(msg){
   }else{
     const role=msg.direction==='out'?'user':'assistant';
     div.className='chat-msg '+role;
-    const senderName=msg.direction==='out'?'本机':(msg.from_name||'对方');
+    const senderName=msg.direction==='out'?'本机':esc(msg.from_name||'对方');
     div.innerHTML=esc(msg.content)+'<div class="msg-meta">'+senderName+' · '+fmtTime(msg.timestamp)+'</div>';
   }
   container.appendChild(div);
@@ -69,7 +69,7 @@ function onP2PChatMessage(data){
   if(targetId===p2pCurrentTarget){
     appendP2PMessage(data);
   }else{
-    showToast(`📡 收到来自 ${data.from_name||'未知主机'} 的消息`,'info');
+    showToast(`📡 收到来自 ${esc(data.from_name||'未知主机')} 的消息`,'info');
   }
 }
 async function sendP2PMessage(){
