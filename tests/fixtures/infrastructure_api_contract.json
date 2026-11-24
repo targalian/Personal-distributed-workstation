@@ -648,7 +648,7 @@
     "/api/version/upgrade-notice": {
       "post": {
         "summary": "Upgrade Notice",
-        "description": "S2: 接收领先节点的升级提醒 — 记录日志并发布事件 (Web Toast/横幅)。\n\n白名单放行 (与 /api/heartbeat 同一信任假设): 能触及本端口的\n局域网成员视为内网成员; 提醒内容仅展示, 不触发任何自动操作。",
+        "description": "S2: 自验 Bearer 凭据并去重提醒; 自动升级服从本机安全策略。",
         "operationId": "upgrade_notice_api_version_upgrade_notice_post",
         "responses": {
           "200": {

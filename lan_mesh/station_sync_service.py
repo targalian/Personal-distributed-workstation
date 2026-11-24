@@ -296,7 +296,13 @@ class StationSyncService(ComponentService):
         - 工作区脏 (未提交改动) → 跳过并告警, 绝不覆盖本地改动
         - 同一领先 commit 仅自动尝试一次 (失败转人工)
         - config.yaml auto_upgrade: false 可整体关闭
+        - 多用户模式始终只提醒, 即使 auto_upgrade 为 true 也不自动执行
         """
+        from .station_routes_common import users_configured
+
+        if users_configured():
+            policy.logger.warning('[S2] 多用户模式禁止自动升级, 请人工升级: %s', leader_commit)
+            return
         if not self.owner.auto_upgrade_enabled:
             return
         if not leader_commit or leader_commit in self.owner._upgrade_attempted:

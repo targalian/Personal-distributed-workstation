@@ -53,6 +53,8 @@ iter-115 新增 36 项持久投递行为测试，包含真实 HTTP 断网恢复�
 | tests/test_mesh_delivery.py | Durable delivery acceptance: retries, crash recovery, identities and real HTTP. |
 | tests/test_network_service_integration.py | Real loopback HTTP integration of Worker API, native execution and shutdown. |
 | tests/test_offline_doctor.py | Offline diagnosis regression checks, without production configuration access. |
+| tests/test_p0_pm_binding.py | P0-C5: PM subtask sync respects task ownership and incoming batch limits. |
+| tests/test_p1_upgrade_notice.py | P1-E11: upgrade notices require credentials and respect local upgrade policy. |
 | tests/test_periodic_im.py | Calendar edges, durable trigger admission and IM room/event ownership regressions. |
 | tests/test_pm_replan.py | Bounded PM replanning, dependency rewiring and failure fallback regressions. |
 | tests/test_pm_services.py | Concurrency and integration regressions for shared PM ownership and scheduling. |

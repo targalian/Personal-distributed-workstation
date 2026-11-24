@@ -415,6 +415,9 @@ def build_basic_routes(controller) -> APIRouter:
 
     # ── S2: 版本升级提醒 ─────────────────────────────────────
 
+    upgrade_notices: dict[tuple[str, str], float] = {}
+    upgrade_notice_lock = threading.Lock()
+
     @router.get("/api/version")
     async def get_version():
         """S2: 返回本机代码版本信息 (VERSION.json 记录 + git HEAD)。"""
@@ -423,20 +426,45 @@ def build_basic_routes(controller) -> APIRouter:
 
     @router.post("/api/version/upgrade-notice")
     async def upgrade_notice(request: Request):
-        """S2: 接收领先节点的升级提醒 — 记录日志并发布事件 (Web Toast/横幅)。
+        """S2: 自验 Bearer 凭据并去重提醒; 自动升级服从本机安全策略。"""
+        from .station_routes_common import mesh_auth_enabled, resolve_role, users_configured
+        from .auth import verify_token
 
-        白名单放行 (与 /api/heartbeat 同一信任假设): 能触及本端口的
-        局域网成员视为内网成员; 提醒内容仅展示, 不触发任何自动操作。
-        """
+        auth_header = request.headers.get("Authorization", "")
+        token = auth_header[7:] if auth_header.startswith("Bearer ") else ""
+        mesh_token = get_mesh_auth_token()
+        require_auth = mesh_auth_enabled() or users_configured()
+        valid = bool(token) and (
+            (mesh_token and verify_token(token, mesh_token)) or bool(resolve_role(token)))
+        if require_auth and not valid:
+            raise HTTPException(status_code=401, detail="缺少有效的认证 token")
         try:
             body = await request.json()
         except Exception:
             return JSONResponse({"ok": False, "error": "非法报文"}, status_code=400)
-        if not isinstance(body, dict) or not body.get("commit"):
+        if not isinstance(body, dict):
+            return JSONResponse({"ok": False, "error": "非法报文"}, status_code=400)
+        limits = {"from_name": 128, "commit": 128, "version": 64,
+                  "note": 2000, "upgrade_hint": 500}
+        for field, limit in limits.items():
+            value = body.get(field, "")
+            if not isinstance(value, str) or len(value) > limit:
+                return JSONResponse({"ok": False, "error": f"非法字段: {field}"}, status_code=400)
+            body[field] = " ".join(value.split())
+        if not body["commit"]:
             return JSONResponse({"ok": False, "error": "缺少 commit 字段"}, status_code=400)
         from_name = body.get("from_name") or "未知主机"
         commit = body.get("commit", "")
         hint = body.get("upgrade_hint") or "git pull 升级后重启节点"
+        now = time.monotonic()
+        key = (from_name, commit)
+        with upgrade_notice_lock:
+            for old_key, received in list(upgrade_notices.items()):
+                if now - received >= 60:
+                    del upgrade_notices[old_key]
+            if key in upgrade_notices:
+                return {"ok": True}
+            upgrade_notices[key] = now
         logger.warning("[S2] 收到升级提醒: %s 版本领先 (%s), %s",
                        from_name, commit, hint)
         # F1: 角色无关版本对齐 — 落后节点自动 git pull + 依赖安装

@@ -224,6 +224,8 @@ def build_pm_routes(controller) -> APIRouter:
         check_secretary(controller)
         task_id = payload.get("task_id", "")
         incoming = payload.get("subtasks", [])
+        if len(incoming) > 200:
+            raise HTTPException(status_code=400, detail="子任务数量不能超过 200")
 
         # task_id 缺失时通过 pm_agent_id 反查
         if not task_id:
@@ -243,6 +245,12 @@ def build_pm_routes(controller) -> APIRouter:
         task = (await run_in_threadpool(db.get_task, task_id))
         if not task:
             raise HTTPException(status_code=404, detail="任务不存在")
+
+        owner = task.pm_agent_id or ""
+        if owner and owner != pm_id:
+            raise HTTPException(status_code=409, detail="任务不属于该 PM")
+        if not owner:
+            logger.warning("[PM] 兼容旧任务: 任务 %s 无 pm_agent_id, 由 %s 同步", task_id, pm_id)
 
         # 合并: 保留已有 subtask_id, 按 name 匹配更新状态
         existing = {st.get("name"): st for st in task.subtasks if isinstance(st, dict)}
