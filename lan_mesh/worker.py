@@ -142,6 +142,30 @@ class WorkerAgent:
 
     # ── HTTP 注册与心跳 ─────────────────────────────────────────
 
+    def _secretary_auth_headers(self) -> dict:
+        """Use existing mesh credentials without generating a bootstrap token."""
+        from .auth import _TOKEN_FILE, make_auth_headers
+        from .http_retry import auth_headers, set_auth_token
+
+        headers = auth_headers()
+        if headers:
+            return headers
+        token = (self.state.mesh_token or self.cfg.security.mesh_token
+                 or os.environ.get("LAN_MESH_TOKEN", "")).strip()
+        if not token:
+            try:
+                stored = _TOKEN_FILE.read_text(encoding="utf-8").strip()
+                if len(stored) >= 32:
+                    token = stored
+            except FileNotFoundError:
+                pass
+            except OSError:
+                logger.warning("[Worker] Cannot read existing mesh token")
+        if token:
+            self.state.mesh_token = token
+            set_auth_token(token)
+        return make_auth_headers(token) if token else {}
+
     def _register_with_secretary(self) -> bool:
         """向 Secretary 发送 HTTP 注册请求 (主机信息 + Agent Card)。"""
         if not self.state.secretary_ip or not self.state.secretary_port:
@@ -153,7 +177,8 @@ class WorkerAgent:
             resp = requests.post(
                 f"http://{self.state.secretary_ip}:{self.state.secretary_port}/api/register",
                 json=info.to_dict(),
-                timeout=5,
+                headers=self._secretary_auth_headers(),
+                timeout=10,
             )
             if resp.status_code == 200:
                 # Phase 0: 保存 Secretary 下发的 mesh token (认证启用时)
@@ -257,7 +282,8 @@ class WorkerAgent:
                     "disk_percent": info.disk_percent,
                     "shared_file_count": info.shared_file_count,
                 },
-                timeout=5,
+                headers=self._secretary_auth_headers(),
+                timeout=10,
             )
             return resp.status_code == 200
         except requests.RequestException:

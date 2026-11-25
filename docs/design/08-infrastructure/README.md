@@ -64,6 +64,11 @@ mesh token 的并发负载 — 20 并发任务 + UI 轮询不误伤)；≤0 禁�
 分级授权 (见 02-station-core), auth-token 端点多用户模式下仅 boss
 身份下发 mesh_token。
 
+**严格/多用户模式下 Worker 接入**：Worker 注册和心跳携带已有 mesh token，优先复用进程出站凭据，否则读取本机配置、环境变量或 `~/.lan_mesh/mesh_token`。
+首次接入前需由管理员将 Secretary 的共享 mesh token 安全配置到 Worker；不会为接入自动生成新 token。
+无凭据或凭据不匹配时，受保护的注册/心跳返回 401，不会绕过鉴权或自动领取 token。
+`auth_enabled=false` 时动态新增首个用户也会启用 Station 出站 mesh 凭据，无需重启。
+
 ## logger.py — 结构化日志
 
 统一格式 `[时间] [级别] [模块] 消息`，控制台 + 文件双输出，

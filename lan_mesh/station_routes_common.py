@@ -90,7 +90,7 @@ _API_KEY = _os.environ.get("LAN_MESH_API_KEY", "")  # 空 = 不启用认证
 
 # 探活和前端入口始终公开；auto 仅在无用户时开放旧引导路径。
 # WebSocket 握手在各端点内独立鉴权，不受 HTTP 中间件控制。
-_PUBLIC_ALWAYS = {"/", "/health", "/api/health", "/sw.js", "/api/station/auth-token"}
+_PUBLIC_ALWAYS = {"/", "/spa", "/health", "/api/health", "/sw.js", "/api/station/auth-token"}
 _PUBLIC_SINGLE_USER = _PUBLIC_ALWAYS | {
     "/api/register", "/api/heartbeat", "/ws", "/ws/worker",
     "/api/station/auth-token", "/api/station/bootstrap-token",
@@ -304,6 +304,8 @@ def create_user(name: str, role: str) -> dict:
     if _users_db:
         _users_db.upsert_user_db(name, role, entry["token_hash"],
                                  entry["token_tail4"])
+    from .http_retry import set_auth_token
+    set_auth_token(get_mesh_auth_token())
     return {"name": name, "role": role, "token": token}
 
 
