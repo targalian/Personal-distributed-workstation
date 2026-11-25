@@ -401,8 +401,9 @@ async def api_guard_middleware(request: Request, call_next):
 
     # 限流 (iter-57: 合法 mesh token 走信任桶, 未认证走严格桶防滥用)
     client_ip = request.client.host if request.client else "unknown"
+    identity_required = _mesh_auth_enabled or bootstrap_identity_required()
     trusted = False
-    if _mesh_auth_enabled or users_configured():
+    if identity_required:
         auth_header = request.headers.get("Authorization", "")
         if auth_header.startswith("Bearer "):
             trusted = resolve_request_identity(auth_header[7:]) is not None
@@ -417,10 +418,10 @@ async def api_guard_middleware(request: Request, call_next):
         if provided != _API_KEY:
             return JSONResponse(status_code=401, content={"detail": "未授权: 缺少有效的 API Key"})
 
-    # 节点认证或用户认证开启时，非公开路径统一验证 Bearer 身份。
+    # 节点认证、用户认证或 strict 模式下，非公开路径统一验证 Bearer 身份。
     # iter-58 (F5.2): 用户个人 token 与 mesh token 等效认证, 认证后
     # 按角色分级授权 (见下方角色检查段)
-    if (_mesh_auth_enabled or users_configured()) and not is_public_path(path):
+    if identity_required and not is_public_path(path):
         auth_header = request.headers.get("Authorization", "")
         if not auth_header.startswith("Bearer "):
             return JSONResponse(status_code=401, content={"detail": "缺少认证 token"})

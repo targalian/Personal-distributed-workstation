@@ -131,11 +131,12 @@ class StationSchedulerMixin:
 
         port = int(peer.port or self.state.api_port)
         url = f"http://{peer.host}:{port}/api/federation/info"
-        headers = {}
-        if getattr(self, "_mesh_auth_enabled", False) and getattr(self, "_mesh_token", ""):
+        from .http_retry import auth_headers
+        headers = auth_headers()
+        if getattr(self, "_mesh_token", ""):
             headers["Authorization"] = f"Bearer {self._mesh_token}"
         try:
-            resp = _requests.get(url, headers=headers, timeout=8)
+            resp = _requests.get(url, headers=headers, timeout=10)
             if resp.status_code != 200:
                 return 0
             info = resp.json() or {}

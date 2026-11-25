@@ -149,6 +149,7 @@ class WorkerAgent:
 
         headers = auth_headers()
         if headers:
+            self.state.mesh_token = headers["Authorization"][7:]
             return headers
         token = (self.state.mesh_token or self.cfg.security.mesh_token
                  or os.environ.get("LAN_MESH_TOKEN", "")).strip()
@@ -225,7 +226,8 @@ class WorkerAgent:
             resp = requests.post(
                 f"http://{self.state.secretary_ip}:{self.state.secretary_port}/api/agents/register",
                 json=card.to_dict(),
-                timeout=5,
+                headers=self._secretary_auth_headers(),
+                timeout=10,
             )
             if resp.status_code == 200:
                 logger.info("Agent Card 已注册: %d 技能, %d 工具", len(card.skills), len(card.tools))
@@ -240,6 +242,7 @@ class WorkerAgent:
             resp = requests.get(
                 f"http://{self.state.secretary_ip}:{self.state.secretary_port}/api/station/skills/download",
                 params={"role": "worker", "agent_id": self.state.device_id},
+                headers=self._secretary_auth_headers(),
                 timeout=10,
             )
             if resp.status_code == 200:

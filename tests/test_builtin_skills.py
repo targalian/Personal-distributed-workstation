@@ -120,6 +120,7 @@ def test_worker_receives_all_references_but_ignores_resource_traversal(registry,
     worker = worker_module.WorkerAgent.__new__(worker_module.WorkerAgent)
     worker.state = SimpleNamespace(secretary_ip='test.invalid', secretary_port=1234,
                                    device_id='skill-worker')
+    worker._secretary_auth_headers = Mock(return_value={'Authorization': 'Bearer test-mesh'})
     response = Mock(status_code=200)
     response.json.return_value = package
     get = Mock(return_value=response)
@@ -131,6 +132,7 @@ def test_worker_receives_all_references_but_ignores_resource_traversal(registry,
     assert (cache / 'yomkserver-modular/reference.md').is_file()
     assert not (cache / 'escape.md').exists()
     assert get.call_args.kwargs['timeout'] == 10
+    assert get.call_args.kwargs['headers'] == {'Authorization': 'Bearer test-mesh'}
 
 
 def test_secretary_supplies_message_as_skill_selection_context(tmp_path, monkeypatch):

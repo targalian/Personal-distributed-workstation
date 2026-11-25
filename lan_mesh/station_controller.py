@@ -240,9 +240,10 @@ class StationController(
         # 时已全网下发同一值); 认证开关仅门控传输层校验, 不影响密钥分发
         self._mesh_token = get_mesh_token(cfg)
         # 用户表在建 app 时才装载，此处检查配置种子及持久化用户。
-        if self._mesh_auth_enabled or cfg.security.users or self.db.list_users_db():
+        if (self._mesh_auth_enabled or cfg.security.bootstrap_mode == "strict"
+                or cfg.security.users or self.db.list_users_db()):
             set_auth_token(self._mesh_token)
-            logger.info("节点或用户认证已启用，出站请求将携带 mesh token")
+            logger.info("节点、用户或 strict 认证已启用，出站请求将携带 mesh token")
         else:
             set_auth_token("")
             logger.info("节点间认证未启用 (config.yaml security.auth_enabled=false)")

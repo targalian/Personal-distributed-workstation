@@ -77,8 +77,12 @@ class ResourceReportingService(ComponentService):
         payload = {'records': [{'usage_id': r['usage_id'], 'model': r['model_id'], 'input_tokens': r['input_tokens'], 'output_tokens': r['output_tokens'], 'task_id': r.get('task_id', ''), 'project_id': r.get('project_id', ''), **({'usage_metadata': r['usage_metadata']} if 'usage_metadata' in r else {})} for r in rows]}
         try:
             import requests
+            from .http_retry import auth_headers
+            headers = auth_headers()
+            if self.owner._ws_token:
+                headers['Authorization'] = f'Bearer {self.owner._ws_token}'
             resp = requests.post(f'{self.owner._secretary_url}/api/resources/usage', json=payload, timeout=10,
-                **({'headers': {'Authorization': f'Bearer {self.owner._ws_token}'}} if self.owner._ws_token else {}))
+                headers=headers)
             resp.raise_for_status()
             body = resp.json() if resp.text else {}
         except Exception as e:

@@ -332,7 +332,8 @@ class StationSecretaryMixin:
             if token and token != self._mesh_token:
                 if save_mesh_token(token):
                     self._mesh_token = token
-                    set_auth_token(token if self._mesh_auth_enabled else "")
+                    # 出站凭据独立于本机入站开关；对端可能启用 strict/用户认证。
+                    set_auth_token(token)
                     logger.info("[S1] mesh token 已收敛 (拉取自 Secretary %s)", ip)
         except Exception as e:
             logger.warning("[S1] mesh token 收敛失败: %s", e)

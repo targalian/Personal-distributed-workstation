@@ -205,6 +205,25 @@ TaskSchedulingService.deinit 唤醒并停止队列等待线程，避免关闭后
 
 统一产品版本和依赖来源，隔离wheel验收；真实双节点环境不可用，待用户放行条件。详见[完整评估](../yomk-refactor-assessment.md)。实机联调尚待用户提供环境。
 
+## B1f：内部 HTTP 凭据与 strict 入口（2026-11-25）
+
+`api_guard_middleware` 的身份校验和限流信任桶共用
+`_mesh_auth_enabled or bootstrap_identity_required()`，等价于节点认证开启、
+存在用户或 `bootstrap_mode == "strict"`。公开路径仍由 `is_public_path` 判断，
+身份仍由 `resolve_request_identity` 统一解析；strict 在节点认证关闭且无用户时
+也拒绝匿名/错误 Bearer 的注册、心跳和业务写入。有效 mesh token 可作为 boss 身份。
+
+内部 HTTP 调用使用 `http_retry.http_*` 自动合并进程凭据，或显式传入
+`auth_headers()`。Worker 的注册、心跳、Agent Card 注册和技能下载统一调用
+`_secretary_auth_headers()`，只使用现有进程/状态/配置/环境/文件凭据，
+缺失凭据不生成新 token。进程凭据同时回填 Worker 状态，供后续用量上报使用。
+
+Station 在 strict 启动时初始化出站凭据，收敛成功后保留出站 token，
+401/403 保留原值；联邦探测发送已有凭据，不再受本机入站认证开关限制。
+用量 HTTP 上报优先使用显式报告 token，缺省回退进程凭据。
+完整调用矩阵、模式边界及验证结果见
+[B1f 鉴权审计](../../reference/b1f-auth-audit.md)。
+
 ## 变更记录
 
 | 日期 | 迭代 | 摘要 |

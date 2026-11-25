@@ -157,6 +157,27 @@ def test_strict_protects_bootstrap_without_users(guard):
         assert guard.client.get(path).status_code == 200
 
 
+@pytest.mark.parametrize("auth_enabled", [False, True])
+@pytest.mark.parametrize("token", [None, "", "invalid", "test-mesh"])
+def test_strict_protected_posts_require_identity(guard, monkeypatch, auth_enabled, token):
+    common.configure_bootstrap_mode("strict")
+    monkeypatch.setattr(common, "_mesh_auth_enabled", auth_enabled)
+    headers = {} if token is None else {"Authorization": f"Bearer {token}"}
+    for path in ("/api/register", "/api/heartbeat", "/api/tasks"):
+        assert guard.client.post(path, headers=headers).status_code == (200 if token == "test-mesh" else 401)
+    if token != "test-mesh":
+        guard.hit.assert_not_called()
+
+
+def test_strict_without_mesh_auth_uses_authenticated_rate_buckets(guard, monkeypatch):
+    common.configure_bootstrap_mode("strict")
+    monkeypatch.setattr(common, "_mesh_auth_enabled", False)
+    common.configure_rate_limit(1, 10)
+    assert guard.client.get("/health").status_code == 200
+    assert guard.client.get("/health").status_code == 429
+    assert guard.client.post("/api/register", headers=_headers("mesh")).status_code == 200
+
+
 def test_invalid_mode_warns_and_falls_back_to_auto(guard, monkeypatch):
     warning = Mock()
     monkeypatch.setattr(common.logger, "warning", warning)
@@ -266,13 +287,15 @@ def test_mesh_identity_uses_trusted_rate_limit_with_auth_disabled(guard, monkeyp
 
 @pytest.mark.parametrize("auth_enabled", [False, True])
 @pytest.mark.parametrize("user_source", ["none", "config", "database"])
-def test_controller_outbound_credentials_before_user_loading(tmp_path, monkeypatch, auth_enabled, user_source):
+@pytest.mark.parametrize("mode", ["auto", "strict"])
+def test_controller_outbound_credentials_before_user_loading(tmp_path, monkeypatch, auth_enabled, user_source, mode):
     from pathlib import Path
     from lan_mesh import auth, http_retry, station_controller as module
     from lan_mesh.config import AppConfig, UserAccount
 
     cfg = AppConfig()
     cfg.security.auth_enabled = auth_enabled
+    cfg.security.bootstrap_mode = mode
     if user_source == "config":
         cfg.security.users = [UserAccount(name="boss", role="boss", token="test-boss")]
     database = Mock()
@@ -289,7 +312,7 @@ def test_controller_outbound_credentials_before_user_loading(tmp_path, monkeypat
     monkeypatch.setattr(http_retry, "_auth_token", "")
     ctl = module.StationController(cfg)
     assert ctl._mesh_auth_enabled is auth_enabled
-    expected = "test-outbound-mesh" if auth_enabled or user_source != "none" else ""
+    expected = "test-outbound-mesh" if auth_enabled or user_source != "none" or mode == "strict" else ""
     assert http_retry.get_auth_token() == expected
     assert http_retry.auth_headers() == ({"Authorization": f"Bearer {expected}"} if expected else {})
 
@@ -373,3 +396,134 @@ def test_first_dynamic_user_enables_outbound_mesh_without_restart(guard, monkeyp
 
     monkeypatch.setattr(http_retry.requests, "request", request)
     assert http_retry.http_get("http://station/api/tasks").status_code == 200
+
+
+@pytest.mark.parametrize("policy", ["strict", "multiuser"])
+@pytest.mark.parametrize("source", ["process", "state", "config", "env", "file", "missing", "invalid"])
+def test_worker_card_and_skill_download_authenticate(guard, monkeypatch, tmp_path, policy, source):
+    from pathlib import Path
+    from lan_mesh import auth, http_retry, worker as module
+    from lan_mesh.config import AppConfig
+
+    token = "a" * 64
+    monkeypatch.setattr(common, "_mesh_auth_token", token)
+    monkeypatch.setattr(common, "_mesh_auth_enabled", False)
+    common.configure_bootstrap_mode("strict" if policy == "strict" else "auto")
+    if policy == "multiuser":
+        _users()
+    monkeypatch.delenv("LAN_MESH_TOKEN", raising=False)
+    token_file = tmp_path / "token"
+    monkeypatch.setattr(auth, "_TOKEN_FILE", token_file)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    generate = Mock(side_effect=AssertionError("Must not generate bootstrap credentials"))
+    monkeypatch.setattr(auth, "generate_token", generate)
+    worker = module.WorkerAgent.__new__(module.WorkerAgent)
+    worker.cfg = AppConfig()
+    worker.state = module.WorkerState(secretary_ip="secretary", secretary_port=8080, device_id="worker")
+    worker._collect_info = Mock(return_value=SimpleNamespace(ip_addresses=["127.0.0.1"]))
+    card = SimpleNamespace(to_dict=lambda: {"agent_id": "worker"}, skills=[], tools=[])
+    monkeypatch.setattr(module, "generate_agent_card", Mock(return_value=card))
+    if source == "process":
+        http_retry.set_auth_token(token)
+    elif source == "state":
+        worker.state.mesh_token = token
+    elif source == "config":
+        worker.cfg.security.mesh_token = token
+    elif source == "env":
+        monkeypatch.setenv("LAN_MESH_TOKEN", token)
+    elif source in {"file", "invalid"}:
+        token_file.write_text(token if source == "file" else "b" * 64, encoding="utf-8")
+    effects = Mock()
+    app = FastAPI()
+    app.middleware("http")(common.api_guard_middleware)
+
+    @app.post("/api/agents/register")
+    async def register():
+        effects.register()
+        return {"ok": True}
+
+    @app.get("/api/station/skills/download")
+    async def download():
+        effects.download()
+        return [{"skill_id": "sample", "content": "# skill"}]
+
+    calls = []
+    with TestClient(app) as client:
+        def request(method, url, **kwargs):
+            calls.append(url)
+            assert kwargs.pop("timeout") == 10
+            return client.request(method, "/api/" + url.split("/api/", 1)[1], **kwargs)
+
+        monkeypatch.setattr(module.requests, "post", lambda url, **kw: request("POST", url, **kw))
+        monkeypatch.setattr(module.requests, "get", lambda url, **kw: request("GET", url, **kw))
+        worker._register_agent_card()
+        worker._pull_skills()
+    assert len(calls) == 2
+    cached = tmp_path / ".lan_mesh/skills_cache/sample/SKILL.md"
+    if source in {"missing", "invalid"}:
+        assert effects.mock_calls == []
+        assert not cached.exists()
+    else:
+        effects.register.assert_called_once()
+        effects.download.assert_called_once()
+        assert cached.read_text(encoding="utf-8") == "# skill"
+        assert worker.state.mesh_token == token
+    generate.assert_not_called()
+
+
+@pytest.mark.parametrize("status", [200, 401, 403])
+def test_station_convergence_preserves_outbound_credentials(guard, monkeypatch, status):
+    from lan_mesh import auth, http_retry
+    from lan_mesh.station_secretary import StationSecretaryMixin
+
+    owner = SimpleNamespace(_mesh_auth_enabled=False, _mesh_token="old")
+    http_retry.set_auth_token("old")
+    response = Mock(status_code=status)
+    response.json.return_value = {"mesh_token": "new"}
+    monkeypatch.setattr(http_retry, "http_get", Mock(return_value=response))
+    save = Mock(return_value=True)
+    monkeypatch.setattr(auth, "save_mesh_token", save)
+    StationSecretaryMixin._converge_mesh_token(owner, "peer", 8080)
+    expected = "new" if status == 200 else "old"
+    assert owner._mesh_token == http_retry.get_auth_token() == expected
+    if status != 200:
+        save.assert_not_called()
+
+
+def test_federation_sends_mesh_with_local_auth_disabled(guard, monkeypatch):
+    import requests
+    from lan_mesh.station_scheduler import StationSchedulerMixin
+
+    owner = SimpleNamespace(_mesh_auth_enabled=False, _mesh_token="test-mesh",
+                            state=SimpleNamespace(api_port=8080, device_id="local"), db=Mock())
+    response = Mock(status_code=401)
+    get = Mock(return_value=response)
+    monkeypatch.setattr(requests, "get", get)
+    peer = SimpleNamespace(host="peer", port=8080, name="peer")
+    assert StationSchedulerMixin._federation_sync_peer(owner, peer) == 0
+    assert get.call_args.kwargs == {"headers": _headers("mesh"), "timeout": 10}
+    owner.db.upsert_host.assert_not_called()
+
+
+@pytest.mark.parametrize("explicit", ["", "report-token"])
+def test_usage_report_falls_back_to_process_credentials(guard, monkeypatch, explicit):
+    import requests
+    from lan_mesh import http_retry
+    from lan_mesh.resource_reporting_service import ResourceReportingService
+
+    http_retry.set_auth_token("test-mesh")
+    database = Mock()
+    database.query_unreported_usage.return_value = [
+        dict(id=1, usage_id="usage", model_id="model", input_tokens=1, output_tokens=1)]
+    owner = SimpleNamespace(_secretary_url="http://peer", _db=database,
+                            _ws_last_ok=0, _ws_token=explicit)
+    service = ResourceReportingService.__new__(ResourceReportingService)
+    service.owner = owner
+    response = Mock()
+    response.json.return_value = {"accepted_ids": ["usage"]}
+    post = Mock(return_value=response)
+    monkeypatch.setattr(requests, "post", post)
+    assert service.report_once() == {"reported": 1, "duplicate": 0}
+    assert post.call_args.kwargs["headers"] == {"Authorization": f"Bearer {explicit or 'test-mesh'}"}
+    assert post.call_args.kwargs["timeout"] == 10
+    database.mark_usage_reported.assert_called_once_with([1])
