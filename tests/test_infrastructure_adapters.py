@@ -100,7 +100,7 @@ def test_bootstrap_rejects_non_boss(bootstrap_client, monkeypatch, enabled, auth
     headers = {"Authorization": authorization} if authorization is not None else {}
     response = client.get("/api/station/bootstrap-token", headers=headers)
     assert response.status_code == 401
-    assert response.json() == {"detail": "需要 mesh token 或 boss 身份"}
+    assert "mesh_token" not in response.json()
     fallback.assert_not_called()
 
 

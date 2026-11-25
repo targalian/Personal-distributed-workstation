@@ -103,7 +103,7 @@ def test_personal_tokens_use_the_authenticated_rate_limit_bucket(client, monkeyp
                         lambda ip, trusted=False: seen.append(trusted) or True)
     assert client.get('/api/hosts', headers={'Authorization': 'Bearer qa-viewer'}).status_code == 200
     assert seen[-1] is True
-    assert client.get('/api/hosts', headers={'Authorization': 'Bearer revoked'}).status_code == 403
+    assert client.get('/api/hosts', headers={'Authorization': 'Bearer revoked'}).status_code == 401
     assert seen[-1] is False
 
 

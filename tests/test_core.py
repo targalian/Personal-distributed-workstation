@@ -4191,8 +4191,8 @@ class TestIter62PwaMobile:
 
     def test_sw_auth_whitelisted(self):
         """/sw.js 在认证白名单 (SW 注册请求不带 Authorization 头)。"""
-        from lan_mesh.station_routes_common import _AUTH_WHITELIST
-        assert "/sw.js" in _AUTH_WHITELIST
+        from lan_mesh.station_routes_common import is_public_path
+        assert is_public_path("/sw.js") is True
 
     def test_mobile_nav_css_layering(self):
         """iter-62 缺陷回归: .mobile-nav 的 display:none 仅出现在 min-width:641px
@@ -6050,10 +6050,10 @@ class TestIter58Permissions:
         client = TestClient(app)
         # 未认证 401
         assert client.post("/api/tasks", json={}).status_code == 401
-        # 未知 token 403
+        # 未知 token 401（缺/无效凭据统一 401；403 只留给「身份有效但角色不足」）
         assert client.post("/api/tasks", json={},
                            headers={"Authorization": "Bearer bad"})\
-            .status_code == 403
+            .status_code == 401
         # viewer: 读放行 / 写 403
         vw = {"Authorization": "Bearer vw-tk"}
         assert client.get("/api/tasks", headers=vw).status_code == 200

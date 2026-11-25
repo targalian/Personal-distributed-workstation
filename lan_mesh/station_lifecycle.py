@@ -127,7 +127,8 @@ class StationLifecycleMixin:
         # Phase 0: 将节点认证配置同步给中间件 (auth_enabled 时才校验)
         configure_mesh_auth(self._mesh_auth_enabled, self._mesh_token)
         # iter-57 (补强#5): 限流双桶阈值配置化 (严格桶防滥用/信任桶保并发)
-        from .station_routes_common import configure_rate_limit
+        from .station_routes_common import configure_bootstrap_mode, configure_rate_limit
+        configure_bootstrap_mode(self.cfg.security.bootstrap_mode)
         configure_rate_limit(
             self.cfg.observability.api_rate_limit,
             self.cfg.observability.api_rate_limit_trusted)

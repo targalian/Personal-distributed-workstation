@@ -8,6 +8,7 @@ station_api.py 按路由分层拆分后, 各 station_routes_*.py 模块共用:
   - _merge_db_and_udp_hosts / _broadcast: 主机合并与 WebSocket 广播
   - check_secretary: Secretary 未激活 503 守卫
 """
+import hmac
 import json
 import secrets
 import threading
@@ -87,20 +88,37 @@ def configure_rate_limit(strict_max: int, trusted_max: int):
 import os as _os
 _API_KEY = _os.environ.get("LAN_MESH_API_KEY", "")  # 空 = 不启用认证
 
-# 无需认证的白名单路径
-#   /: Web UI 仪表盘 HTML 入口 (页面加载后才能执行 auth-token 自举,
-#      信任假设与 /api/station/auth-token 一致: 能访问 UI 者视为内网成员)
-#   /api/register, /api/heartbeat: 节点引导注册 (注册响应中下发 mesh token)
-#   /health, /api/health: 健康探活 (限流除外)
-#   /ws: WebSocket 实时推送 (会话建立后由 UI 持有 token)
-#   /ws/worker: M5-2 Worker 事件直推通道 (握手后在端点内自验 mesh_token)
-#   /api/station/auth-token: Web UI 引导获取 token (信任根: 能访问 UI 者视为内网成员)
-_AUTH_WHITELIST = {"/", "/health", "/api/health",
-                   "/api/register", "/api/heartbeat",
-                   "/ws", "/ws/worker",
-                   "/api/station/auth-token", "/api/station/bootstrap-token",
-                   "/api/version/upgrade-notice", "/api/secrets/fetch",
-                   "/sw.js"}  # iter-62: SW 注册请求由浏览器发起不带 Authorization 头
+# 探活和前端入口始终公开；auto 仅在无用户时开放旧引导路径。
+# WebSocket 握手在各端点内独立鉴权，不受 HTTP 中间件控制。
+_PUBLIC_ALWAYS = {"/", "/health", "/api/health", "/sw.js", "/api/station/auth-token"}
+_PUBLIC_SINGLE_USER = _PUBLIC_ALWAYS | {
+    "/api/register", "/api/heartbeat", "/ws", "/ws/worker",
+    "/api/station/auth-token", "/api/station/bootstrap-token",
+    "/api/version/upgrade-notice", "/api/secrets/fetch",
+}
+
+_bootstrap_mode = "auto"
+
+
+def configure_bootstrap_mode(mode: str) -> None:
+    """配置引导白名单策略；非法值告警并回退到 auto。"""
+    global _bootstrap_mode
+    if mode not in {"auto", "legacy", "strict"}:
+        logger.warning("[Station] Invalid bootstrap_mode=%r; using auto", mode)
+        mode = "auto"
+    _bootstrap_mode = mode
+
+
+def is_public_path(path: str) -> bool:
+    """按引导策略和当前用户配置判断公开路径。"""
+    if path in _PUBLIC_ALWAYS or path.startswith(("/static/", "/spa/")):
+        return True
+    mode = _bootstrap_mode
+    if mode == "legacy":
+        return path in _PUBLIC_SINGLE_USER
+    if mode == "strict":
+        return False
+    return (not users_configured()) and path in _PUBLIC_SINGLE_USER
 
 
 # Phase 0: 节点间 mesh token 认证 (P2 #5 起默认启用, config.yaml security.auth_enabled 可关)
@@ -368,7 +386,7 @@ async def api_guard_middleware(request: Request, call_next):
     # 限流 (iter-57: 合法 mesh token 走信任桶, 未认证走严格桶防滥用)
     client_ip = request.client.host if request.client else "unknown"
     trusted = False
-    if _mesh_auth_enabled and _mesh_auth_token:
+    if _mesh_auth_enabled or users_configured():
         auth_header = request.headers.get("Authorization", "")
         if auth_header.startswith("Bearer "):
             trusted = resolve_role(auth_header[7:]) is not None
@@ -378,31 +396,30 @@ async def api_guard_middleware(request: Request, call_next):
         return JSONResponse(status_code=429, content={"detail": "请求过于频繁, 请稍后重试"})
 
     # API Key 认证 (仅当配置了 key 时启用)
-    if _API_KEY and path not in _AUTH_WHITELIST and not path.startswith("/static") \
-            and not path.startswith("/spa"):
+    if _API_KEY and not is_public_path(path):
         provided = request.headers.get("X-API-Key", "") or request.query_params.get("api_key", "")
         if provided != _API_KEY:
             return JSONResponse(status_code=401, content={"detail": "未授权: 缺少有效的 API Key"})
 
-    # Phase 0: mesh token 节点认证 (auth_enabled 时启用)
-    # iter-56: /spa 静态资源放行 (SPA 页面加载后才能 auth-token 自举,
-    # 与 / 同一信任假设)
+    # 节点认证或用户认证开启时，非公开路径统一验证 Bearer 身份。
     # iter-58 (F5.2): 用户个人 token 与 mesh token 等效认证, 认证后
     # 按角色分级授权 (见下方角色检查段)
-    if _mesh_auth_enabled and path not in _AUTH_WHITELIST and not path.startswith("/static") \
-            and not path.startswith("/spa"):
+    if (_mesh_auth_enabled or users_configured()) and not is_public_path(path):
         auth_header = request.headers.get("Authorization", "")
         if not auth_header.startswith("Bearer "):
             return JSONResponse(status_code=401, content={"detail": "缺少认证 token"})
         provided = auth_header[7:]
         identity = resolve_role(provided)
-        if not identity:
-            return JSONResponse(status_code=403, content={"detail": "token 无效"})
+        if identity is None and _mesh_auth_token and provided:
+            if hmac.compare_digest(provided, _mesh_auth_token):
+                identity = {"name": "节点", "role": "boss"}
+        if identity is None:
+            return JSONResponse(status_code=401, content={"detail": "token 无效"})
 
         # F5.2 (iter-58): 角色分级授权 (配置了用户表才启用; mesh token
         # 为 boss 不受限, 向后兼容)
         if users_configured():
-            if not _check_role_access(path, request.method, identity["role"]):
+            if path != "/api/version/upgrade-notice" and not _check_role_access(path, request.method, identity["role"]):
                 return JSONResponse(
                     status_code=403,
                     content={"detail": f"权限不足: 角色 {identity['role']} "

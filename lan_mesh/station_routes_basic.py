@@ -65,13 +65,6 @@ def build_basic_routes(controller) -> APIRouter:
         except Exception:
             disk_percent = -1
 
-        # 活跃任务数
-        try:
-            all_tasks = (await run_in_threadpool(db.list_tasks))
-            active_tasks = len([t for t in all_tasks if getattr(t, 'status', '') in ("pending", "running", "monitoring")])
-        except Exception:
-            active_tasks = 0
-
         status = "healthy"
         if mem_mb > 1024:
             status = "degraded"
@@ -94,11 +87,6 @@ def build_basic_routes(controller) -> APIRouter:
                 "cpu_percent": proc.cpu_percent(interval=0.1),
                 "disk_percent": disk_percent,
                 "threads": threading.active_count(),
-            },
-            "workload": {
-                "active_tasks": active_tasks,
-                "active_pms": 1 if controller._local_pm_agent else 0,
-                "ws_clients": len(state.ws_clients),
             },
         }
 
@@ -551,7 +539,6 @@ def build_basic_routes(controller) -> APIRouter:
             "role": "station",
             "secretary_active": controller.secretary_active,
             "uptime": time.time() - state.start_time,
-            "device_id": state.device_id,
         }
 
     @router.post("/api/health/restart")
