@@ -174,7 +174,8 @@ def test_health_redacts_workload_and_device_id(tmp_path):
     with TestClient(app) as client:
         health = client.get("/health").json()
         assert {"status", "uptime_secs", "components", "resources"} <= health.keys()
-        assert not {"workload", "active_tasks", "active_pms", "ws_clients"} & health.keys()
+        assert health["workload"] == {"active_tasks": 0, "active_pms": 0, "ws_clients": 0}
+        assert not {"active_tasks", "active_pms", "ws_clients"} & health.keys()
         api_health = client.get("/api/health").json()
         assert "device_id" not in api_health
         assert {"status", "uptime"} <= api_health.keys()
@@ -217,3 +218,69 @@ def test_multiuser_rate_limit_keeps_anonymous_in_strict_bucket(guard, monkeypatc
 def test_security_config_defaults_to_auto():
     assert SecurityConfig().bootstrap_mode == "auto"
     assert SecurityConfig(bootstrap_mode="strict").bootstrap_mode == "strict"
+
+
+@pytest.mark.parametrize("auth_enabled", [False, True])
+@pytest.mark.parametrize("multiuser", [False, True])
+@pytest.mark.parametrize("token", [None, "", "invalid", "test-mesh", "test-boss", "test-viewer"])
+def test_strict_bootstrap_identity_consistent(guard, monkeypatch, auth_enabled, multiuser, token):
+    common.configure_bootstrap_mode("strict")
+    monkeypatch.setattr(common, "_mesh_auth_enabled", auth_enabled)
+    if multiuser:
+        _users()
+    owner = SimpleNamespace(db=Mock(), state=SimpleNamespace(shared_folder=""),
+                            station_director=Mock())
+    app = FastAPI()
+    app.middleware("http")(common.api_guard_middleware)
+    app.include_router(build_basic_routes(owner))
+    headers = {} if token is None else {"Authorization": f"Bearer {token}"}
+    boss = token == "test-mesh" or (multiuser and token == "test-boss")
+    viewer = multiuser and token == "test-viewer"
+    with TestClient(app) as client:
+        auth = client.get("/api/station/auth-token", headers=headers)
+        bootstrap = client.get("/api/station/bootstrap-token", headers=headers)
+    assert auth.status_code == 200
+    assert auth.json()["role"] == ("boss" if boss else "viewer" if viewer else "")
+    assert auth.json()["mesh_token"] == ("test-mesh" if boss and auth_enabled else "")
+    assert bootstrap.status_code == (200 if boss else 401)
+    if boss:
+        assert bootstrap.json()["mesh_token"] == "test-mesh"
+
+
+def test_mesh_identity_uses_trusted_rate_limit_with_auth_disabled(guard, monkeypatch):
+    _users()
+    monkeypatch.setattr(common, "_mesh_auth_enabled", False)
+    common.configure_rate_limit(1, 10)
+    assert guard.client.get("/health").status_code == 200
+    assert guard.client.get("/health").status_code == 429
+    assert guard.client.post("/api/station/admin", headers=_headers("mesh")).status_code == 200
+
+
+@pytest.mark.parametrize("auth_enabled", [False, True])
+@pytest.mark.parametrize("user_source", ["none", "config", "database"])
+def test_controller_outbound_credentials_before_user_loading(tmp_path, monkeypatch, auth_enabled, user_source):
+    from pathlib import Path
+    from lan_mesh import auth, http_retry, station_controller as module
+    from lan_mesh.config import AppConfig, UserAccount
+
+    cfg = AppConfig()
+    cfg.security.auth_enabled = auth_enabled
+    if user_source == "config":
+        cfg.security.users = [UserAccount(name="boss", role="boss", token="test-boss")]
+    database = Mock()
+    database.list_users_db.return_value = ([{"name": "boss"}] if user_source == "database" else [])
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(module, "Database", Mock(return_value=database))
+    for name in ("SharedFolderManager", "StationDirector", "SkillRegistry", "BotGateway"):
+        monkeypatch.setattr(module, name, Mock())
+    monkeypatch.setattr("lan_mesh.skill_market.SkillMarket", Mock())
+    monkeypatch.setattr("lan_mesh.shadow_dev.ShadowDevManager", Mock())
+    monkeypatch.setattr("lan_mesh.workstation_optimizer.WorkstationOptimizationManager", Mock())
+    monkeypatch.setattr(module.StationController, "_load_bot_config", Mock())
+    monkeypatch.setattr(auth, "get_mesh_token", lambda cfg: "test-outbound-mesh")
+    monkeypatch.setattr(http_retry, "_auth_token", "")
+    ctl = module.StationController(cfg)
+    assert ctl._mesh_auth_enabled is auth_enabled
+    expected = "test-outbound-mesh" if auth_enabled or user_source != "none" else ""
+    assert http_retry.get_auth_token() == expected
+    assert http_retry.auth_headers() == ({"Authorization": f"Bearer {expected}"} if expected else {})

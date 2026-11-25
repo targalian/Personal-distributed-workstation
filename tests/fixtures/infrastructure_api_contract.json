@@ -417,7 +417,7 @@
     "/api/station/auth-token": {
       "get": {
         "summary": "Get Auth Token",
-        "description": "Phase 0: Web UI 引导获取 mesh token (认证启用时)。\n\n信任根: 能访问 Web UI 的局域网成员视为内网成员, 凭此 token 操作 API。\n认证关闭时返回空字符串 (前端不附加认证头)。\n\niter-58 (F5.2): 请求带用户个人 token 时回显该用户角色/名称\n(SPA 登录后展示角色并禁用越权按钮); 否则回显默认 boss\n(mesh token 持有人 = boss, 向后兼容)。\n多用户模式安全收紧: 配置了用户表时, 仅 boss 身份可获得\nmesh_token (防止低角色从引导端点提权); 未登录回显空角色。",
+        "description": "Phase 0: Web UI 引导获取 mesh token (认证启用时)。\n\n信任根: 能访问 Web UI 的局域网成员视为内网成员, 凭此 token 操作 API。\n认证关闭时返回空字符串 (前端不附加认证头)。\n\niter-58 (F5.2): 请求带用户个人 token 时回显该用户角色/名称\n(SPA 登录后展示角色并禁用越权按钮); 否则回显默认 boss\n(mesh token 持有人 = boss, 向后兼容)。\n多用户或 strict 模式安全收紧: 仅已认证的 boss 身份可获得\nmesh_token (防止低角色从引导端点提权); 未登录回显空角色。",
         "operationId": "get_auth_token_api_station_auth_token_get",
         "responses": {
           "200": {
@@ -434,7 +434,7 @@
     "/api/station/bootstrap-token": {
       "get": {
         "summary": "Bootstrap Token",
-        "description": "S1: Station mesh token 引导端点。\n\n多用户模式仅向已认证的 boss 返回 mesh token；未配置用户时\n保留局域网引导兼容行为。新节点需预置可信 token，认证失败时\n由管理员人工同步；此端点不提供节点注册或 token 轮换协议。",
+        "description": "S1: Station mesh token 引导端点。\n\n多用户或 strict 模式仅向已认证的 boss 返回 mesh token；其他模式\n未配置用户时保留局域网引导兼容行为。新节点需预置可信 token，认证失败时\n由管理员人工同步；此端点不提供节点注册或 token 轮换协议。",
         "operationId": "bootstrap_token_api_station_bootstrap_token_get",
         "responses": {
           "200": {

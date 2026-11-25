@@ -94,15 +94,15 @@ export default function StationPage() {
               <ul className="kv">
                 <li>
                   <span className="k">活跃任务</span>
-                  <span className="v">{health.workload.active_tasks}</span>
+                  <span className="v">{health.workload?.active_tasks ?? 0}</span>
                 </li>
                 <li>
                   <span className="k">活跃 PM</span>
-                  <span className="v">{health.workload.active_pms}</span>
+                  <span className="v">{health.workload?.active_pms ?? 0}</span>
                 </li>
                 <li>
                   <span className="k">WS 客户端</span>
-                  <span className="v">{health.workload.ws_clients}</span>
+                  <span className="v">{health.workload?.ws_clients ?? 0}</span>
                 </li>
               </ul>
             </div>

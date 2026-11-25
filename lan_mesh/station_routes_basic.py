@@ -82,6 +82,8 @@ def build_basic_routes(controller) -> APIRouter:
                 "local_pm": "active" if controller._local_pm_agent else "idle",
                 "bot_gateway": "active" if controller.bot_gateway and controller.bot_gateway._channels else "idle",
             },
+            # 公开探活保留 SPA 响应结构，不查询或泄露实际工作负载。
+            "workload": {"active_tasks": 0, "active_pms": 0, "ws_clients": 0},
             "resources": {
                 "memory_mb": round(mem_mb, 1),
                 "cpu_percent": proc.cpu_percent(interval=0.1),
@@ -236,19 +238,19 @@ def build_basic_routes(controller) -> APIRouter:
         iter-58 (F5.2): 请求带用户个人 token 时回显该用户角色/名称
         (SPA 登录后展示角色并禁用越权按钮); 否则回显默认 boss
         (mesh token 持有人 = boss, 向后兼容)。
-        多用户模式安全收紧: 配置了用户表时, 仅 boss 身份可获得
+        多用户或 strict 模式安全收紧: 仅已认证的 boss 身份可获得
         mesh_token (防止低角色从引导端点提权); 未登录回显空角色。
         """
         from .station_routes_common import (
-            resolve_role, list_users_public, users_configured,
+            resolve_request_identity, list_users_public, bootstrap_identity_required,
         )
         token = get_mesh_auth_token()
         auth_header = request.headers.get("Authorization", "")
         identity = None
         if auth_header.startswith("Bearer "):
-            identity = resolve_role(auth_header[7:])
-        if users_configured():
-            # 多用户模式: 已登录 → 回显自身角色; 未登录 → 空角色
+            identity = resolve_request_identity(auth_header[7:])
+        if bootstrap_identity_required():
+            # 多用户或 strict 模式: 已登录 → 回显自身角色; 未登录 → 空角色
             # (SPA 展示「未登录」); mesh token 仅 boss 可获。
             role_info = identity or {"name": "", "role": ""}
             grant_mesh = bool(identity and identity["role"] == "boss")
@@ -268,14 +270,14 @@ def build_basic_routes(controller) -> APIRouter:
     async def bootstrap_token(request: Request):
         """S1: Station mesh token 引导端点。
 
-        多用户模式仅向已认证的 boss 返回 mesh token；未配置用户时
-        保留局域网引导兼容行为。新节点需预置可信 token，认证失败时
+        多用户或 strict 模式仅向已认证的 boss 返回 mesh token；其他模式
+        未配置用户时保留局域网引导兼容行为。新节点需预置可信 token，认证失败时
         由管理员人工同步；此端点不提供节点注册或 token 轮换协议。
         """
-        from .station_routes_common import resolve_role, users_configured
+        from .station_routes_common import resolve_request_identity, bootstrap_identity_required
         auth_header = request.headers.get("Authorization", "")
-        identity = resolve_role(auth_header[7:]) if auth_header.startswith("Bearer ") else None
-        if users_configured() and not (identity and identity["role"] == "boss"):
+        identity = resolve_request_identity(auth_header[7:]) if auth_header.startswith("Bearer ") else None
+        if bootstrap_identity_required() and not (identity and identity["role"] == "boss"):
             logger.warning("[Station] bootstrap-token 拒绝: 需要有效的 boss 身份")
             return JSONResponse(status_code=401, content={"detail": "需要 mesh token 或 boss 身份"})
         from .auth import get_mesh_token

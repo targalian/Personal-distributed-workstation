@@ -242,6 +242,20 @@ def resolve_role(provided_token: str) -> dict:
     return None
 
 
+def resolve_request_identity(token: str) -> dict | None:
+    """统一用户 token 与认证开关独立的 mesh token 身份判定。"""
+    identity = resolve_role(token)
+    if identity is None and token and _mesh_auth_token:
+        if hmac.compare_digest(token, _mesh_auth_token):
+            return {"name": "节点", "role": "boss"}
+    return identity
+
+
+def bootstrap_identity_required() -> bool:
+    """多用户或 strict 模式必须凭已认证身份获取引导凭据。"""
+    return users_configured() or _bootstrap_mode == "strict"
+
+
 def users_configured() -> bool:
     """是否配置了多用户 (非空则启用角色分级)。"""
     return bool(_user_tokens)
@@ -389,7 +403,7 @@ async def api_guard_middleware(request: Request, call_next):
     if _mesh_auth_enabled or users_configured():
         auth_header = request.headers.get("Authorization", "")
         if auth_header.startswith("Bearer "):
-            trusted = resolve_role(auth_header[7:]) is not None
+            trusted = resolve_request_identity(auth_header[7:]) is not None
     else:
         trusted = True  # auth 未启用 (内网自由模式) 不限制合法流量
     if not _rate_limiter.is_allowed(client_ip, trusted=trusted):
@@ -409,10 +423,7 @@ async def api_guard_middleware(request: Request, call_next):
         if not auth_header.startswith("Bearer "):
             return JSONResponse(status_code=401, content={"detail": "缺少认证 token"})
         provided = auth_header[7:]
-        identity = resolve_role(provided)
-        if identity is None and _mesh_auth_token and provided:
-            if hmac.compare_digest(provided, _mesh_auth_token):
-                identity = {"name": "节点", "role": "boss"}
+        identity = resolve_request_identity(provided)
         if identity is None:
             return JSONResponse(status_code=401, content={"detail": "token 无效"})
 
