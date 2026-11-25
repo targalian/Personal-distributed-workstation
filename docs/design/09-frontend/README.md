@@ -314,3 +314,7 @@ Web/React共用协作页面与移动端见[协作工作台设计](../06-interact
 
 ### iter123 执行产物管理
 Web/React共用协作页增加产物管理入口，完整记录分页读取、手动保留、保护原因、清理预览及确认、快照复制/只读恢复均由共享页面完成。
+
+## B1g R2 transport state (2026-11-25)
+
+The shared transport exposes `authRequired` using `auth_required ?? auth_enabled`. Dashboard and React login/data/WebSocket gates consume this identity requirement. A validated role retains the stored node token even when mesh authentication is disabled; an empty role clears it, and a returned nonempty mesh token replaces it. The SPA build updates its referenced JS asset; generated `index.html` retains LF line endings.

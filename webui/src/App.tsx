@@ -37,7 +37,7 @@ const NAV: { key: Route; label: string; icon: string }[] = [
 ];
 
 /** 顶栏 WS 连接状态 (与旧版 dashboard 一致的 /ws 通道)。 */
-function WsStatus({ role, authEnabled }: { role: string; authEnabled: boolean }) {
+function WsStatus({ role, authRequired }: { role: string; authRequired: boolean }) {
   const [state, setState] = useState<"connecting" | "online" | "offline">(
     "connecting",
   );
@@ -48,7 +48,7 @@ function WsStatus({ role, authEnabled }: { role: string; authEnabled: boolean })
     const proto = location.protocol === "https:" ? "wss" : "ws";
     ensureMeshToken().then(() => {
       if (closed) return;
-      if (authEnabled && !getRole()) { setState("offline"); return; }
+      if (authRequired && !getRole()) { setState("offline"); return; }
       ws = new WebSocket(`${proto}://${location.host}/ws`, webSocketProtocols());
       ws.onopen = () => !closed && setState("online");
       ws.onclose = () => !closed && setState("offline");
@@ -58,7 +58,7 @@ function WsStatus({ role, authEnabled }: { role: string; authEnabled: boolean })
       closed = true;
       ws?.close();
     };
-  }, [role, authEnabled]);
+  }, [role, authRequired]);
 
   const label =
     state === "online" ? "已连接" : state === "connecting" ? "连接中" : "离线";
@@ -78,12 +78,12 @@ export default function App() {
   const [authOpen, setAuthOpen] = useState(false);
   const [tokenInput, setTokenInput] = useState("");
   const [authError, setAuthError] = useState("");
-  const [authEnabled, setAuthEnabled] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
 
   const refreshRole = useCallback(async () => {
     await ensureMeshToken();
     setRole(getRole());
-    setAuthEnabled(getAuthState().authEnabled);
+    setAuthRequired(getAuthState().authRequired);
   }, []);
 
   useEffect(() => {
@@ -137,7 +137,7 @@ export default function App() {
             </a>
           ))}
         </nav>
-        <WsStatus role={role} authEnabled={authEnabled} />
+        <WsStatus role={role} authRequired={authRequired} />
         <div className="auth-chip">
           <button
             className={`role-badge role-${role || "anon"}`}
@@ -168,8 +168,8 @@ export default function App() {
         </div>
       </header>
       <main className="content" key={role}>
-        {authEnabled && !role && <div className="error-banner" role="alert">请先点击右上角“未登录”，输入个人令牌后查看工作站数据。</div>}
-        {(role || !authEnabled) && <>
+        {authRequired && !role && <div className="error-banner" role="alert">请先点击右上角“未登录”，输入个人令牌后查看工作站数据。</div>}
+        {(role || !authRequired) && <>
         {route.route === "station" && <StationPage />}
         {route.route === "tasks" && <TasksPage />}
         {route.route === "dag" && (

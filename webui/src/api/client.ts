@@ -7,7 +7,7 @@ interface MeshClient {
   setUserToken(token: string): void;
   getRole(): string;
   getMeshToken(): string;
-  getAuthState(): { role: string; authEnabled: boolean };
+  getAuthState(): { role: string; authEnabled: boolean; authRequired: boolean };
   webSocketProtocols(): string[];
 }
 declare global {

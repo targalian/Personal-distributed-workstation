@@ -61,7 +61,7 @@ export default function TasksPage() {
     ensureMeshToken().then(() => {
       if (closed) return;
       const auth = getAuthState();
-      if (auth.authEnabled && !auth.role) return;
+      if (auth.authRequired && !auth.role) return;
       ws = new WebSocket(`${proto}://${location.host}/ws`, webSocketProtocols());
       ws.onmessage = (e) => {
         try {

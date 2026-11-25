@@ -13,7 +13,7 @@ async function apiFetch(url,opts){
 }
 function updateAuthStatus(){
   const status=_meshClient.getAuthState();
-  const required=status.authEnabled&&!status.role;
+  const required=status.authRequired&&!status.role;
   const button=document.getElementById('auth-login');
   if(button)button.textContent=status.role?`身份: ${status.role}`:'登录';
   const banner=document.getElementById('auth-status');
@@ -30,7 +30,7 @@ function updateAuthStatus(){
   }
   const secretaryButton=document.getElementById('secretary-btn');
   if(secretaryButton){
-    secretaryButton.disabled=required||(status.authEnabled&&status.role!=='boss');
+    secretaryButton.disabled=required||(status.authRequired&&status.role!=='boss');
     secretaryButton.title=required?'请先登录':status.role&&status.role!=='boss'?'需要管理员身份':'';
   }
 }

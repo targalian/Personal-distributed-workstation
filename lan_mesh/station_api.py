@@ -98,7 +98,7 @@ def create_station_router(controller) -> APIRouter:
     async def websocket_endpoint(websocket: WebSocket):
         """WebSocket 实时推送主机状态变更 + M5 事件总线事件。"""
         from urllib.parse import unquote
-        from .station_routes_common import mesh_auth_enabled, resolve_role
+        from .station_routes_common import identity_required, resolve_request_identity
         protocols = [part.strip() for part in websocket.headers.get(
             "sec-websocket-protocol", "").split(",") if part.strip()]
         provided = websocket.headers.get("authorization", "").removeprefix("Bearer ")
@@ -106,7 +106,7 @@ def create_station_router(controller) -> APIRouter:
             if protocol.startswith("token."):
                 provided = unquote(protocol[6:])
                 break
-        if mesh_auth_enabled() and not resolve_role(provided):
+        if identity_required() and resolve_request_identity(provided) is None:
             await websocket.close(code=4401)
             return
         await websocket.accept(subprotocol="lan-mesh" if "lan-mesh" in protocols else None)
@@ -150,9 +150,11 @@ def create_station_router(controller) -> APIRouter:
           - 其他 type → 转发 event_bus → 自动广播前端 /ws。
         """
         from .auth import verify_token
-        if mesh_auth_enabled():
+        from .station_routes_common import identity_required
+        if identity_required():
             token = websocket.query_params.get("token", "")
-            if not token or not verify_token(token, get_mesh_auth_token()):
+            expected = get_mesh_auth_token()
+            if not token or not expected or not verify_token(token, expected):
                 await websocket.close(code=4003)
                 return
         await websocket.accept()

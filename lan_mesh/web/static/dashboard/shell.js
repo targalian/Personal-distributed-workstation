@@ -128,7 +128,7 @@ document.querySelectorAll('.mobile-nav-item').forEach(t=>{
 async function connectWS(){
   await _meshClient.ensure();
   if(ws&&ws.readyState<=1)return;
-  if(_meshClient.getAuthState().authEnabled&&!_meshClient.getRole()){
+  if(_meshClient.getAuthState().authRequired&&!_meshClient.getRole()){
     document.getElementById('ws-label').textContent='请先登录';return;
   }
   const proto=location.protocol==='https:'?'wss':'ws';

@@ -607,3 +607,9 @@ PM ID 校验防止旧任务控制新实例；无身份参数的旧 Worker 调用
 ## iter-116：schema v14
 
 新增context历史索引、作用域记忆与不可变修订表，保留原表及接口；记忆更新与审计事务提交，连接仍线程本地。[数据所有权与迁移说明](../06-interaction/scoped-memory-history.md)。
+
+## B1g R1/R2 authentication contract (2026-11-25)
+
+`identity_required()` unifies HTTP and WebSocket checks: mesh authentication, strict bootstrap, or configured users require identity. `/ws` accepts node or personal tokens through Bearer headers or encoded token subprotocols and rejects anonymous clients with 4401. `/ws/worker` requires a nonempty matching node token in the query and rejects with 4003 before accepting or publishing events. Auto mode without users and with mesh authentication disabled retains anonymous access.
+
+`/api/station/auth-token` adds `auth_required` independently of `auth_enabled`; existing role, mesh-token grant, and public-user response rules remain unchanged.

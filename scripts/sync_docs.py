@@ -338,6 +338,8 @@ MAPPING = {
     "tests/test_p0_pm_binding.py": "10-test-loop",
     "tests/test_p1_upgrade_notice.py": "10-test-loop",
     "tests/test_p0_whitelist_a.py": "10-test-loop",
+    "tests/test_b1g_auth_surface.py": "10-test-loop",
+    "tests/test_b1g_transport_js.py": "10-test-loop",
     "tests/test_subagent_prompt.py": "10-test-loop",
     "test_bug/run_loop.py": "10-test-loop",
     "test_bug/dev_loop.py": "10-test-loop",

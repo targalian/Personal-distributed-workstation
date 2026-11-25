@@ -10,11 +10,12 @@
     let authPromise = null;
     let generation = 0;
     let authEnabled = false;
+    let authRequired = false;
     function clearMeshToken() {
       meshToken = "";
       storage.removeItem("lan_mesh_token");
     }
-    function state() { return { role, authEnabled }; }
+    function state() { return { role, authEnabled, authRequired }; }
 
     function ensure() {
       if (authPromise) return authPromise;
@@ -29,9 +30,10 @@
           const data = await response.json();
           if (current !== generation) return;
           authEnabled = Boolean(data.auth_enabled);
+          authRequired = Boolean(data.auth_required ?? data.auth_enabled);
           role = String(data.role ?? "");
-          if (!role || !authEnabled) clearMeshToken();
-          if (data.auth_enabled && data.mesh_token) {
+          if (!role) clearMeshToken();
+          if (data.mesh_token) {
             meshToken = data.mesh_token;
             storage.setItem("lan_mesh_token", meshToken);
           }

@@ -256,6 +256,11 @@ def bootstrap_identity_required() -> bool:
     return users_configured() or _bootstrap_mode == "strict"
 
 
+def identity_required() -> bool:
+    """Require identity for mesh auth, strict bootstrap, or configured users."""
+    return _mesh_auth_enabled or bootstrap_identity_required()
+
+
 def users_configured() -> bool:
     """是否配置了多用户 (非空则启用角色分级)。"""
     return bool(_user_tokens)
@@ -401,9 +406,9 @@ async def api_guard_middleware(request: Request, call_next):
 
     # 限流 (iter-57: 合法 mesh token 走信任桶, 未认证走严格桶防滥用)
     client_ip = request.client.host if request.client else "unknown"
-    identity_required = _mesh_auth_enabled or bootstrap_identity_required()
+    identity_required_flag = identity_required()
     trusted = False
-    if identity_required:
+    if identity_required_flag:
         auth_header = request.headers.get("Authorization", "")
         if auth_header.startswith("Bearer "):
             trusted = resolve_request_identity(auth_header[7:]) is not None
@@ -421,7 +426,7 @@ async def api_guard_middleware(request: Request, call_next):
     # 节点认证、用户认证或 strict 模式下，非公开路径统一验证 Bearer 身份。
     # iter-58 (F5.2): 用户个人 token 与 mesh token 等效认证, 认证后
     # 按角色分级授权 (见下方角色检查段)
-    if identity_required and not is_public_path(path):
+    if identity_required_flag and not is_public_path(path):
         auth_header = request.headers.get("Authorization", "")
         if not auth_header.startswith("Bearer "):
             return JSONResponse(status_code=401, content={"detail": "缺少认证 token"})

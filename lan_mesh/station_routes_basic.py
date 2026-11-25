@@ -243,6 +243,7 @@ def build_basic_routes(controller) -> APIRouter:
         """
         from .station_routes_common import (
             resolve_request_identity, list_users_public, bootstrap_identity_required,
+            identity_required,
         )
         token = get_mesh_auth_token()
         auth_header = request.headers.get("Authorization", "")
@@ -260,6 +261,7 @@ def build_basic_routes(controller) -> APIRouter:
             grant_mesh = True
         return {
             "auth_enabled": mesh_auth_enabled(),
+            "auth_required": identity_required(),
             "mesh_token": token if mesh_auth_enabled() and grant_mesh else "",
             "role": role_info["role"],
             "name": role_info["name"],
