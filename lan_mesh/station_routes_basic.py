@@ -265,7 +265,7 @@ def build_basic_routes(controller) -> APIRouter:
             "mesh_token": token if mesh_auth_enabled() and grant_mesh else "",
             "role": role_info["role"],
             "name": role_info["name"],
-            "users": list_users_public(),
+            "users": list_users_public() if identity else [],
         }
 
     @router.get("/api/station/bootstrap-token")

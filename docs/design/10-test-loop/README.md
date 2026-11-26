@@ -31,6 +31,7 @@ iter-115 新增 36 项持久投递行为测试，包含真实 HTTP 断网恢复�
 | tests/test_artifact_refs.py | 子任务产出引用、路径边界及 PM 聚合提示词回归测试。 |
 | tests/test_b1g_auth_surface.py | B1g: strict/users identity requirements cover both WebSocket surfaces. |
 | tests/test_b1g_transport_js.py | Run shared transport auth regressions with Node when available. |
+| tests/test_b1h_privacy_timing.py | B1h: hide anonymous user lists and compare API keys with compare_digest. |
 | tests/test_backup.py | 整机备份：在线快照、归档校验、恢复到新目录。 |
 | tests/test_builtin_skills.py | Built-in skill discovery, distribution and real prompt composition behavior. |
 | tests/test_chat_safety.py | Conversation isolation and non-confirmation regressions found during live functional QA. |
