@@ -17,7 +17,7 @@ from lan_mesh.station_sync_service import StationSyncService
 @pytest.fixture
 def notice(monkeypatch):
     monkeypatch.setattr(common, "_mesh_auth_enabled", True)
-    monkeypatch.setattr(common, "_mesh_auth_token", "test-mesh-credential")
+    monkeypatch.setattr(common, "_mesh_auth_token", "mesh-fixture-1")
     monkeypatch.setattr(common, "_users", {})
     monkeypatch.setattr(common, "_user_tokens", {})
     events, commands = Mock(), Mock()
@@ -41,7 +41,7 @@ def notice(monkeypatch):
                               commands=commands, thread=thread, upgrade=upgrade)
 
 
-def send(notice, token="test-mesh-credential", **fields):
+def send(notice, token="mesh-fixture-1", **fields):
     body = {"commit": "abc123", "from_name": "leader", **fields}
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     return notice.client.post("/api/version/upgrade-notice", json=body, headers=headers)
@@ -59,7 +59,7 @@ def test_unauthenticated_cannot_trigger_upgrade(notice, multiuser, token):
     notice.commands.assert_not_called()
 
 
-@pytest.mark.parametrize("token", ["test-mesh-credential", "user-test"])
+@pytest.mark.parametrize("token", ["mesh-fixture-1", "user-test"])
 @pytest.mark.parametrize("auth_enabled", [False, True])
 def test_multiuser_notices_are_display_only(notice, monkeypatch, token, auth_enabled):
     monkeypatch.setattr(common, "_mesh_auth_enabled", auth_enabled)
@@ -109,7 +109,7 @@ def test_multiuser_credentials_required_even_when_mesh_auth_disabled(notice, mon
     notice.commands.assert_not_called()
 
 
-@pytest.mark.parametrize("token", [None, "invalid", "test-mesh-credential"])
+@pytest.mark.parametrize("token", [None, "invalid", "mesh-fixture-1"])
 def test_legacy_anonymous_notice_allowed_when_auth_disabled(notice, monkeypatch, token):
     monkeypatch.setattr(common, "_mesh_auth_enabled", False)
     assert send(notice, token).status_code == 200
@@ -122,7 +122,7 @@ def test_legacy_anonymous_notice_allowed_when_auth_disabled(notice, monkeypatch,
 @pytest.mark.parametrize("body", [[], None, {}, {"commit": " \n "}])
 def test_invalid_body_has_no_side_effects(notice, body):
     response = notice.client.post("/api/version/upgrade-notice", json=body,
-                                  headers={"Authorization": "Bearer test-mesh-credential"})
+                                  headers={"Authorization": "Bearer mesh-fixture-1"})
     assert response.status_code == 400
     notice.upgrade.assert_not_called()
     notice.events.assert_not_called()

@@ -138,16 +138,16 @@ def test_converge_rejected_keeps_local_token(monkeypatch, status):
     monkeypatch.setattr(http_retry, "set_auth_token", set_token)
     monkeypatch.setattr(auth, "save_mesh_token", save)
     monkeypatch.setattr("lan_mesh.station_secretary.logger.warning", warning)
-    controller = SimpleNamespace(_mesh_token="local-test-secret", _mesh_auth_enabled=True)
+    controller = SimpleNamespace(_mesh_token="local-secret", _mesh_auth_enabled=True)
     StationSecretaryMixin._converge_mesh_token(controller, "192.0.2.1", 8080)
     get.assert_called_once_with("http://192.0.2.1:8080/api/station/bootstrap-token", timeout=10)
     response.json.assert_not_called()
     save.assert_not_called()
     set_token.assert_not_called()
-    assert controller._mesh_token == "local-test-secret"
+    assert controller._mesh_token == "local-secret"
     warning.assert_called_once()
     assert "人工同步" in warning.call_args.args[0]
-    assert "local-test-secret" not in str(warning.call_args)
+    assert "local-secret" not in str(warning.call_args)
 
 
 def test_converge_success_still_saves_mesh_token(monkeypatch):
@@ -157,7 +157,7 @@ def test_converge_success_still_saves_mesh_token(monkeypatch):
     monkeypatch.setattr(http_retry, "http_get", Mock(return_value=response))
     monkeypatch.setattr(http_retry, "set_auth_token", set_token)
     monkeypatch.setattr(auth, "save_mesh_token", save)
-    controller = SimpleNamespace(_mesh_token="local-test-secret", _mesh_auth_enabled=True)
+    controller = SimpleNamespace(_mesh_token="local-secret", _mesh_auth_enabled=True)
     StationSecretaryMixin._converge_mesh_token(controller, "192.0.2.1", 8080)
     save.assert_called_once_with("new-test-secret")
     set_token.assert_called_once_with("new-test-secret")
