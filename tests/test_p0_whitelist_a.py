@@ -312,7 +312,7 @@ def test_controller_outbound_credentials_before_user_loading(tmp_path, monkeypat
     monkeypatch.setattr(http_retry, "_auth_token", "")
     ctl = module.StationController(cfg)
     assert ctl._mesh_auth_enabled is auth_enabled
-    expected = "test-outbound-mesh" if auth_enabled or user_source != "none" or mode == "strict" else ""
+    expected = "test-outbound-mesh"
     assert http_retry.get_auth_token() == expected
     assert http_retry.auth_headers() == ({"Authorization": f"Bearer {expected}"} if expected else {})
 

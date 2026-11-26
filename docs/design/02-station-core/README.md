@@ -638,3 +638,20 @@ did not pass. Separate artifact and memory backup reproductions both failed at
 `private_bundle.py:98` with `os.fsync` raising `OSError: [Errno 9] Bad file
 descriptor`. Those modules were outside this change. No deployment or release
 was performed.
+
+## B1k mixed authentication policies (2026-11-27)
+
+StationController always registers the mesh token returned by `get_mesh_token(cfg)`
+with `http_retry`, including when local mesh authentication is disabled in auto
+mode without users. The receiving peer may require mesh or user authentication;
+local inbound policy does not determine outbound credentials. An empty loaded
+token still produces no Authorization header. Token loading and generation rules
+are unchanged.
+
+The server initializes `_API_KEY` with `_normalized_api_key()`, stripping deployment
+environment whitespace just as `http_retry.api_key_headers()` does. An unset,
+empty, or whitespace-only environment value disables the optional API Key guard.
+Request header and query values remain exact: padded, blank, or missing credentials
+receive 401 when a key is configured. Empty rejection and UTF-8 byte comparison
+remain in place. Coverage: `tests/test_b1k_auth_mixed_policy.py`, plus the updated
+outbound-token expectation in `tests/test_p0_whitelist_a.py`.

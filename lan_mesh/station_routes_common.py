@@ -86,7 +86,12 @@ def configure_rate_limit(strict_max: int, trusted_max: int):
 
 # F1.5: API Key 认证 (可选, 通过环境变量 LAN_MESH_API_KEY 启用)
 import os as _os
-_API_KEY = _os.environ.get("LAN_MESH_API_KEY", "")  # 空 = 不启用认证
+def _normalized_api_key() -> str:
+    """归一化部署环境中的 API Key，与内部客户端使用相同规则。"""
+    return _os.environ.get("LAN_MESH_API_KEY", "").strip()
+
+
+_API_KEY = _normalized_api_key()  # 空 = 不启用认证；请求凭据仍严格匹配
 
 # 探活和前端入口始终公开；auto 仅在无用户时开放旧引导路径。
 # WebSocket 握手在各端点内独立鉴权，不受 HTTP 中间件控制。

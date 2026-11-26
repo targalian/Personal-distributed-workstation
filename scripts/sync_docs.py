@@ -342,6 +342,7 @@ MAPPING = {
     "tests/test_b1g_transport_js.py": "10-test-loop",
     "tests/test_b1h_privacy_timing.py": "10-test-loop",
     "tests/test_b1j_api_key_guard.py": "10-test-loop",
+    "tests/test_b1k_auth_mixed_policy.py": "10-test-loop",
     "tests/test_subagent_prompt.py": "10-test-loop",
     "test_bug/run_loop.py": "10-test-loop",
     "test_bug/dev_loop.py": "10-test-loop",
