@@ -501,6 +501,19 @@ impl LibraryService {
         let (mut applied, mut skipped_local, mut updated_remote) = (0, 0, 0);
         for share in manifest.shares {
             manifest_share_ids.insert(share.share_id.clone());
+            // 远端清单只允许携带 sha256: 前缀的口令哈希; 明文条目直接跳过,
+            // 避免把可被时序探测的明文口令写进本地库 (V1)。
+            if share.permission == "password" {
+                if let Some(ref password) = share.password_hash {
+                    if !password.starts_with("sha256:") {
+                        eprintln!(
+                            "[Library] WARN: Skipping manifest share with non-hashed password: share_id={}",
+                            share.share_id
+                        );
+                        continue;
+                    }
+                }
+            }
             let existing: Option<(i64, String)> = inner.conn.query_row(
                 "SELECT is_local, owner_device_id FROM shares WHERE share_id = ?1",
                 params![share.share_id],
@@ -1107,12 +1120,28 @@ fn normalized_password_for_storage(permission: &str, password: Option<&str>) -> 
     Ok(Some(format!("sha256:{}", sha256_text(password))))
 }
 
+/// 恒定时间字符串比较: 长度先判, 逐字节 XOR 折叠, 不短路。
+///
+/// 长度本身不是秘密 (与常见实现口径一致); 等长时比较耗时与内容无关,
+/// 用于避免局域网对端通过响应时间逐字节探测口令前缀。
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 fn password_matches(input: &str, stored: &str) -> bool {
     let input = input.trim();
     if let Some(hash) = stored.strip_prefix("sha256:") {
-        sha256_text(input) == hash
+        constant_time_eq(&sha256_text(input), hash)
     } else {
-        input == stored
+        constant_time_eq(input, stored)
     }
 }
 
@@ -1268,5 +1297,50 @@ mod tests {
             updated_at: 1,
         }];
         assert_eq!(manifest_hash(&shares).unwrap(), manifest_hash(&shares).unwrap());
+    }
+
+    #[test]
+    fn password_matches_accepts_hash_and_legacy_values() {
+        let hashed = format!("sha256:{}", sha256_text("correct horse"));
+        assert!(password_matches("correct horse", &hashed));
+        assert!(!password_matches("wrong horse", &hashed));
+        assert!(password_matches("legacy-pass", "legacy-pass"));
+        assert!(!password_matches("legacy-pass", "legacy-pas"));
+        assert!(!password_matches("", &hashed));
+        assert!(!constant_time_eq("a", "ab"));
+        assert!(!constant_time_eq("", "x"));
+        assert!(constant_time_eq("", ""));
+    }
+
+    #[test]
+    fn merge_manifest_rejects_plaintext_remote_password() {
+        let service = memory_library();
+        let mut manifest = incoming_manifest("S", "secret");
+        manifest.shares[0].permission = "password".into();
+        manifest.shares[0].password_hash = Some("plain-text".into());
+        let counts = service.merge_manifest_counts(
+            manifest, "127.0.0.1".into(), 7000, 7001,
+        ).unwrap();
+        assert_eq!(counts, (0, 0, 0));
+        let count: i64 = service.lock().unwrap().conn.query_row(
+            "SELECT COUNT(*) FROM shares WHERE share_id = 'S'", [], |r| r.get(0),
+        ).unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn merge_manifest_accepts_hashed_remote_password() {
+        let service = memory_library();
+        let mut manifest = incoming_manifest("S", "secret");
+        manifest.shares[0].permission = "password".into();
+        manifest.shares[0].password_hash = Some(format!("sha256:{}", sha256_text("pw")));
+        let counts = service.merge_manifest_counts(
+            manifest, "127.0.0.1".into(), 7000, 7001,
+        ).unwrap();
+        assert_eq!(counts, (1, 0, 0));
+        let stored: String = service.lock().unwrap().conn.query_row(
+            "SELECT password FROM shares WHERE share_id = 'S'", [], |r| r.get(0),
+        ).unwrap();
+        assert!(stored.starts_with("sha256:"));
     }
 }
