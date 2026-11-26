@@ -1,7 +1,7 @@
 {
-  "version": "0.41.14",
-  "commit": "0dd71dd",
-  "released_at": "2026-11-19",
-  "note": "0.41.14源码交付：iter125协作状态与共享通知已读、隔离双节点协议验收、离线环境诊断、同任务对照基准；合并GitHub CN既有鉴权、Windows启动、模型路由与会话隔离修复。Gitee继续暂停；物理多机、在线模型、升级回滚及硬件故障验收独立进行。",
-  "upgrade_hint": "先按docs/design/08-infrastructure/yomk-rollout.md在隔离节点演练；源码依赖用requirements.txt。Gitee暂停期间使用pwsh -NoProfile -File scripts/sync_push.ps1 -SkipGitee同步GitHub。"
+  "version": "0.41.15",
+  "commit": "91c7ce9",
+  "released_at": "2026-11-27",
+  "note": "0.41.15 安全修复批次：bootstrap-token 仅 boss、升级横幅/P2P 转义、升级端点鉴权、子任务绑定校验、共享清单接管、白名单分级、WS 握手要求身份、auth_required、API Key 恒定时间比较与归一、共享密码恒定时间比较（V1，MSVC 编译验证）。",
+  "upgrade_hint": "升级后重启 Station/Worker；strict/多用户部署需预置同一 mesh token；Worker 首次接入需配置 ~/.lan_mesh/mesh_token。"
 }
