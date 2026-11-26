@@ -30,6 +30,12 @@
 |---|---|---|---|---|---|
 | U1 | `quicklan-main/src-tauri/src/library.rs:1110` `password_matches()` | 分享密码：`sha256_text(input) == hash`；legacy 分支 `input == stored` | **中低**。哈希分支的普通 `==` 只泄露「哈希前缀匹配」，无法据此反推口令（每次猜测哈希都随机）；**legacy 明文分支是真问题**：`input == stored` 按字节短路，泄露明文前缀。触发面不只是本地命令：`transfer.rs:453` 在对端下载的内容读取路径里也调 `shared_content()` → `verify_share_password()`，即局域网对端可探测。 | 在 Rust 内自实现恒定时间比较（长度先判、逐字节 XOR 折叠，零依赖），或引 `subtle`/`constant_time_eq`；**顺手去掉明文回退**（把旧行迁移为 `sha256:` 或拒绝明文）。 | **本机无 Rust 工具链、无 C/C++ 链接器**，无法编译验收；随 F1 一起改，不单独开单。 |
 
+### U1 触发面复核（2026-11-26）
+
+- 哈希存储从初始提交 `930df50` 就存在（`normalized_password_for_storage`），**本仓库没有写过明文口令的版本**；本地新增/更新分享全部走它。
+- 唯一能把非 `sha256:` 值写进 `shares.password` 的路径是 `merge_manifest`（`library.rs:536` 原样复制远端 `share.password_hash`，**未校验格式**）——即「对端清单自己带了明文口令」。
+- 结论：legacy 分支**日常不会走到**；能触发的人本来就知道该口令，实际暴露面接近零，优先级可降。cargo 到位时顺手做两件事：合并清单校验/拒绝非 `sha256:` 值；`password_matches` 改恒定时间。
+
 ## 三、不需要（非认证门禁）
 
 | # | 位置 | 比较对象 | 为什么不需要 |
@@ -42,7 +48,8 @@
 
 ## 四、附带发现（非时序）
 
-- `lan_mesh/auth.py:147` `AuthDependency`：无效 token 返回 **403**。按 Chief 定的语义应为 **401**（凭据无效 ≠ 权限不足）。**该依赖目前只出现在模块 docstring 示例里，没有实际端点使用**，属潜在问题；排推送后小项，或下次清理死代码时一并处理。
+- `lan_mesh/auth.py:147` `AuthDependency`：无效 token 返回 **403**。按 Chief 定的语义应为 **401**（凭据无效 ≠ 权限不足）。
+  引用复核：全仓只有 `auth.py` 模块/类 docstring（第 16/22/126 行，均在文档字符串内）与 `docs/design/01-network-discovery/README.md:62` 提到它，**没有任何端点导入或使用**。属潜在问题与文档漂移；推送后清理死代码或对齐文档时一并处理。
 
 ## 五、扫描边界
 
