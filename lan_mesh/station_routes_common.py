@@ -420,7 +420,7 @@ async def api_guard_middleware(request: Request, call_next):
     # API Key 认证 (仅当配置了 key 时启用)
     if _API_KEY and not is_public_path(path):
         provided = request.headers.get("X-API-Key", "") or request.query_params.get("api_key", "")
-        if not hmac.compare_digest(provided, _API_KEY):
+        if not provided or not hmac.compare_digest(provided.encode("utf-8"), _API_KEY.encode("utf-8")):
             return JSONResponse(status_code=401, content={"detail": "未授权: 缺少有效的 API Key"})
 
     # 节点认证、用户认证或 strict 模式下，非公开路径统一验证 Bearer 身份。

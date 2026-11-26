@@ -22,8 +22,10 @@
 节点认证 (Phase 0):
     - set_auth_token(token) 注册本节点 mesh token
     - 注册后所有 http_* 请求自动携带 Authorization: Bearer <token>
-    - 未注册 token 时不附加任何头 (向后兼容, 认证关闭时透明)
+    - LAN_MESH_API_KEY 非空时自动附加 X-API-Key
 """
+
+import os
 
 # ── 节点间 mesh token 认证 ──────────────────────────────────────
 
@@ -44,11 +46,18 @@ def get_auth_token() -> str:
     return _auth_token
 
 
+def api_key_headers() -> dict:
+    """生成环境变量 LAN_MESH_API_KEY 的请求头，未配置时返回空 dict。"""
+    key = os.environ.get("LAN_MESH_API_KEY", "").strip()
+    return {"X-API-Key": key} if key else {}
+
+
 def auth_headers() -> dict:
-    """生成携带 mesh token 的请求头 (无 token 时返回空 dict)。"""
+    """生成携带 mesh token 与已配置 API Key 的请求头。"""
+    headers = api_key_headers()
     if _auth_token:
-        return {"Authorization": f"Bearer {_auth_token}"}
-    return {}
+        headers["Authorization"] = f"Bearer {_auth_token}"
+    return headers
 
 
 def _merge_auth_headers(kwargs: dict) -> dict:
@@ -56,6 +65,8 @@ def _merge_auth_headers(kwargs: dict) -> dict:
     headers = dict(kwargs.get("headers") or {})
     if _auth_token:
         headers.setdefault("Authorization", f"Bearer {_auth_token}")
+    for name, value in api_key_headers().items():
+        headers.setdefault(name, value)
     return headers
 import time
 from typing import Optional

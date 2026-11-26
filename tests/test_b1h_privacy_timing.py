@@ -85,5 +85,8 @@ def test_api_key_guard_uses_compare_digest(client, monkeypatch, headers, params,
     response = client.get("/api/hosts", headers=headers, params=params)
 
     assert response.status_code == status
-    compare.assert_called_once_with(provided, "k")
-    assert all(isinstance(value, str) for value in compare.call_args.args)
+    if provided:
+        compare.assert_called_once_with(provided.encode("utf-8"), b"k")
+        assert all(isinstance(value, bytes) for value in compare.call_args.args)
+    else:
+        compare.assert_not_called()

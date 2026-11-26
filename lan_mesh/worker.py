@@ -145,11 +145,12 @@ class WorkerAgent:
     def _secretary_auth_headers(self) -> dict:
         """Use existing mesh credentials without generating a bootstrap token."""
         from .auth import _TOKEN_FILE, make_auth_headers
-        from .http_retry import auth_headers, set_auth_token
+        from .http_retry import api_key_headers, auth_headers, set_auth_token
 
         headers = auth_headers()
-        if headers:
-            self.state.mesh_token = headers["Authorization"][7:]
+        auth = headers.get("Authorization")
+        if auth:
+            self.state.mesh_token = auth[7:]
             return headers
         token = (self.state.mesh_token or self.cfg.security.mesh_token
                  or os.environ.get("LAN_MESH_TOKEN", "")).strip()
@@ -165,7 +166,9 @@ class WorkerAgent:
         if token:
             self.state.mesh_token = token
             set_auth_token(token)
-        return make_auth_headers(token) if token else {}
+        headers = make_auth_headers(token) if token else {}
+        headers.update(api_key_headers())
+        return headers
 
     def _register_with_secretary(self) -> bool:
         """向 Secretary 发送 HTTP 注册请求 (主机信息 + Agent Card)。"""

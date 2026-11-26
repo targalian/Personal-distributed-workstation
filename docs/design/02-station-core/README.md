@@ -613,3 +613,28 @@ PM ID 校验防止旧任务控制新实例；无身份参数的旧 Worker 调用
 `identity_required()` unifies HTTP and WebSocket checks: mesh authentication, strict bootstrap, or configured users require identity. `/ws` accepts node or personal tokens through Bearer headers or encoded token subprotocols and rejects anonymous clients with 4401. `/ws/worker` requires a nonempty matching node token in the query and rejects with 4003 before accepting or publishing events. Auto mode without users and with mesh authentication disabled retains anonymous access.
 
 `/api/station/auth-token` adds `auth_required` independently of `auth_enabled`; existing role, mesh-token grant, and public-user response rules remain unchanged.
+
+## B1j API Key guard and internal headers (2026-11-27)
+
+The API Key guard rejects empty credentials before comparison and compares UTF-8
+bytes with `hmac.compare_digest`. Non-ASCII input therefore receives the normal
+authentication response rather than raising `TypeError`. Header precedence over
+the query parameter and the public-path policy remain unchanged.
+
+`http_retry.api_key_headers()` reads and strips `LAN_MESH_API_KEY` on each call.
+Both `auth_headers()` and the retry request merger include the configured
+`X-API-Key`; explicitly supplied request headers retain priority. Worker requests
+include the API Key alongside any existing mesh token, including tokens recovered
+from state, configuration, environment, or disk. API Key-only headers do not imply
+that an Authorization header exists and do not generate a mesh token. Strict and
+multiuser bootstrap paths still require both credentials when API Key protection
+is enabled. Regression coverage is in `tests/test_b1j_api_key_guard.py`.
+
+Local validation on Python 3.11.2: B1j 36 passed; P0 whitelist, B1h, and web
+functionality 129 passed. Compilation, StationController import, and the design
+inventory check (319 entries) passed. The extra full-suite run required UTF-8
+mode to collect and was interrupted after stalling in scoped-memory tests; it
+did not pass. Separate artifact and memory backup reproductions both failed at
+`private_bundle.py:98` with `os.fsync` raising `OSError: [Errno 9] Bad file
+descriptor`. Those modules were outside this change. No deployment or release
+was performed.
