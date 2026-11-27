@@ -156,6 +156,12 @@
     "CREATE INDEX idx_workstation_opt_status\n            ON workstation_optimization_items(status, updated_at)\n    "
   ],
   [
+    "index",
+    "uq_bots_owner_name",
+    "bots",
+    "CREATE UNIQUE INDEX uq_bots_owner_name ON bots(pm_id, name)"
+  ],
+  [
     "table",
     "agent_teams",
     "agent_teams",
@@ -171,7 +177,7 @@
     "table",
     "bots",
     "bots",
-    "CREATE TABLE bots (\n            bot_id          TEXT PRIMARY KEY,\n            root_task_id    TEXT NOT NULL DEFAULT '',\n            pm_id           TEXT NOT NULL DEFAULT '',\n            parent_bot_id   TEXT NOT NULL DEFAULT '',\n            name            TEXT NOT NULL DEFAULT '',\n            state           TEXT NOT NULL DEFAULT 'idle',\n            close_reason    TEXT NOT NULL DEFAULT '',\n            approval_policy TEXT NOT NULL DEFAULT 'never',\n            created_at      REAL NOT NULL DEFAULT 0,\n            updated_at      REAL NOT NULL DEFAULT 0\n        )"
+    "CREATE TABLE bots (\n            bot_id          TEXT PRIMARY KEY,\n            root_task_id    TEXT NOT NULL DEFAULT '',\n            pm_id           TEXT NOT NULL DEFAULT '',\n            parent_bot_id   TEXT NOT NULL DEFAULT '',\n            name            TEXT NOT NULL DEFAULT '',\n            state           TEXT NOT NULL DEFAULT 'idle',\n            close_reason    TEXT NOT NULL DEFAULT '',\n            approval_policy TEXT NOT NULL DEFAULT 'never',\n            created_at      REAL NOT NULL DEFAULT 0,\n            updated_at      REAL NOT NULL DEFAULT 0\n        , previous_name TEXT NOT NULL DEFAULT '')"
   ],
   [
     "table",

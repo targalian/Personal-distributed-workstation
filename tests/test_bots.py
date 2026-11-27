@@ -32,13 +32,13 @@ def registry(db):
 
 
 def test_fresh_schema_and_indexes(db):
-    assert SCHEMA_VERSION == 19
-    assert db._get_schema_version(db._get_conn()) == 19
+    assert SCHEMA_VERSION == 20
+    assert db._get_schema_version(db._get_conn()) == 20
     assert [row[1] for row in db._get_conn().execute("PRAGMA table_info(bots)")] == [
         "bot_id", "root_task_id", "pm_id", "parent_bot_id", "name", "state",
-        "close_reason", "approval_policy", "created_at", "updated_at"]
+        "close_reason", "approval_policy", "created_at", "updated_at", "previous_name"]
     indexes = {row[1] for row in db._get_conn().execute("PRAGMA index_list(bots)")}
-    assert {"idx_bots_task", "idx_bots_parent"} <= indexes
+    assert {"idx_bots_task", "idx_bots_parent", "uq_bots_owner_name"} <= indexes
     assert db.upgrade_backup_path is None
 
 
@@ -51,7 +51,7 @@ def test_v18_upgrade_preserves_data_and_snapshots(db):
     conn.commit()
     upgraded = Database(str(db.path))
     try:
-        assert upgraded._get_schema_version(upgraded._get_conn()) == 19
+        assert upgraded._get_schema_version(upgraded._get_conn()) == 20
         assert BotRegistry(upgraded).list() == []
         assert upgraded._get_conn().execute("SELECT value FROM preserved").fetchone()[0] == "old data"
         with sqlite3.connect(upgraded.upgrade_backup_path) as snapshot:
@@ -73,19 +73,20 @@ def test_migration_is_idempotent_and_does_not_commit():
 
 
 def test_create_get_filters_and_children(registry):
-    parent = registry.create(" parent ", root_task_id="task-a", pm_id="pm-a")
-    child = registry.create("child", root_task_id="task-a", pm_id="pm-b",
+    parent = registry.create("parent", root_task_id="task-a", pm_id="pm-a")
+    child = registry.create("child", root_task_id="task-a", pm_id="pm-a",
                             parent_bot_id=parent["bot_id"], approval_policy="review")
-    other = registry.create("other", root_task_id="task-b", pm_id="pm-a")
+    other = registry.create("other", root_task_id="task-b", pm_id="pm-b")
     assert re.fullmatch(r"bot_[0-9a-f]{12}", parent["bot_id"])
     assert parent["name"] == "parent" and parent["state"] == "idle"
     assert parent["created_at"] == parent["updated_at"] > 0
     assert parent["approval_policy"] == "never" and child["approval_policy"] == "review"
     assert registry.get(parent["bot_id"]) == parent
     assert registry.get("missing") is None
-    assert registry.list(pm_id="pm-a") == [parent, other]
+    assert registry.list(pm_id="pm-a") == [parent, child]
     assert registry.list(root_task_id="task-a") == [parent, child]
-    assert registry.list(pm_id="pm-b", root_task_id="task-a", state="idle") == [child]
+    assert registry.list(pm_id="pm-a", root_task_id="task-a", state="idle",
+                         parent_bot_id=parent["bot_id"]) == [child]
     assert registry.list(parent_bot_id=parent["bot_id"]) == [child]
     assert registry.children(parent["bot_id"]) == [child]
     assert registry.children("missing") == []
@@ -106,7 +107,7 @@ def test_list_and_children_order_is_deterministic_with_equal_timestamps(registry
     assert [bot["name"] for bot in registry.children(parent["bot_id"])] == ["first", "second"]
 
 
-@pytest.mark.parametrize("name", ["", "   ", "x" * 121])
+@pytest.mark.parametrize("name", ["", "   ", "x" * 65, "Bad_Name", "-lead-"])
 def test_invalid_name(registry, name):
     with pytest.raises(ValueError):
         registry.create(name)
@@ -126,7 +127,7 @@ def test_start_conflict_and_finish(registry):
 
 @pytest.mark.parametrize("running", [False, True])
 def test_close_is_terminal(registry, running):
-    bot_id = registry.create("close me")["bot_id"]
+    bot_id = registry.create("close-me")["bot_id"]
     if running:
         registry.start(bot_id)
     closed = registry.close(bot_id, "done")
@@ -203,7 +204,7 @@ def test_http_crud_without_secretary_and_auth_guard(client):
     http, _ = client
     assert http.get("/api/bots").status_code == 401
     assert http.post("/api/bots", json={"name": "anonymous"}).status_code == 401
-    response = http.post("/api/bots", json={"name": "http bot", "pm_id": "pm"}, headers=AUTH)
+    response = http.post("/api/bots", json={"name": "http-bot", "pm_id": "pm"}, headers=AUTH)
     assert response.status_code == 201
     bot = response.json()["bot"]
     bot_id = bot["bot_id"]
@@ -220,7 +221,7 @@ def test_http_crud_without_secretary_and_auth_guard(client):
     assert http.post("/api/bots/missing/close", json={}, headers=AUTH).status_code == 404
 
 
-@pytest.mark.parametrize("name", ["", " ", "x" * 121])
+@pytest.mark.parametrize("name", ["", "   ", "x" * 65, "Bad_Name", "-lead-"])
 def test_http_invalid_name(client, name):
     http, _ = client
     assert http.post("/api/bots", json={"name": name}, headers=AUTH).status_code == 422
