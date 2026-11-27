@@ -1,17 +1,43 @@
-# 认证面三面清扫表（B1g）
+# 认证面三面清扫表（B1-auth 系列）
+
+> **代号说明（2026-11-27）**：本系列（`B1`／`B1b`～`B1k`，白名单 A 分级放行 + 认证面清扫）正式记作 **B1-auth**；
+> 最小可用路线图里的 **B1**（Bot 实体与状态机）记作 **B1-bots**，是另一件事。两套编号曾同名，勿混。
 
 基线：`e8b1ceb`；日期：2026-11-25。**只读产出，不含代码改动。**
 目的：连续四轮「服务端变严、客户端没跟上」之后，先枚举全部认证面，再按表批修复范围。
 行号均以 `e8b1ceb` 为准；引用前先复核。
 
-## 修复进展（2026-11-26）
+## 最终状态（2026-11-27，已推送定稿）
 
-- **R1（W1、W2）+ R2（W3、F1–F7）**：`6fd42c8` 已修，评审 clean。
-- **H2、H5**：B1h 已修（匿名 `users: []`、API Key `hmac.compare_digest`），**待推前全量复核**。
-- **R3（H1）**：未批，等用户拍板（Worker 端点强制 Bearer + 现有 Worker 补 token 的迁移说明）。
-- W4 为设计行为、H3 已接受、H4 无缺口。
+本文档**同时是下一轮安全审计的起点清单**（Chief 2026-11-26 指定），不是一次性清单。
+状态口径：**已修** = 代码已改 + 测试落地 + 已推 `origin/CN`；**待修** = 已确缺口、未拍板或未开工；**接受/设计/无缺口** = 明确不改，留档备查。
 
-本文档同时作为**下一轮安全审计的输入清单**（Chief 2026-11-26 指定），不是一次性清单。
+推送范围：`fb2e78d..4ca1f35`（22 个提交），远端 `origin/CN` = `4ca1f35`，本地与远端一致。
+计数：13 条可修 = **已修 12 + 待修 1**；另 3 条为设计/接受/无缺口（不计入缺口数）。
+
+| 编号 | 面 | 最终状态 | 落点（提交） | 说明 |
+|---|---|---|---|---|
+| W1 | WS | **已修** | `6fd42c8` | 判据改 `identity_required()`，凭据解析走 `resolve_request_identity()`；strict 匿名/错 token → 4401 |
+| W2 | WS | **已修** | `6fd42c8` | `/ws/worker` 空 expected 一律拒；匿名 `usage_batch` 不落库、事件不进总线 |
+| W3 | WS 客户端 | **已修** | `6fd42c8` | 不再因 `auth_enabled=false` 清凭据；Node transport 用例钉住 |
+| W4 | WS | 设计 | — | strict 部署 Worker 必须预置 token，记为已知行为；不改 |
+| F1 | 前端策略 | **已修** | `6fd42c8` | `auth-token` 增 `auth_required`；客户端只读它 |
+| F2 | 前端策略 | **已修** | `6fd42c8` | 仅 `!role` 清凭据；`mesh_token` 非空即存 |
+| F3 | 前端策略 | **已修** | `6fd42c8` | 401 后 re-ensure，UI 判据改 `authRequired` |
+| F4 | 前端策略 | **已修** | `6fd42c8` | `required = authRequired && !role` |
+| F5 | 前端策略 | **已修** | `6fd42c8` | WS 拦截判据改 `authRequired` |
+| F6 | 前端策略 | **已修** | `6fd42c8` | SPA 判据改 `authRequired`，产物已重建；`index.html` 引用 `index-C3vs99MS.js` / `index-D6QBPRsO.css`，与 assets 实际文件一致（2026-11-27 复核） |
+| F7 | 前端策略 | **已修** | `6fd42c8` | TasksPage 判据改 `authRequired` |
+| H1 | HTTP（Worker 入站） | **待修（R3）** | — | Worker 进程仍未接线：`/tasks/execute`、`/shared`、`/pm/*`、`/api/p2p/receive` 匿名。修它 = 行为变更（现有 Worker 必须补 token），**等用户拍板**；未批前保持现状、不预改 |
+| H2 | HTTP | **已修** | `1b347e0` | 匿名 `auth-token` 返回 `users: []` |
+| H3 | HTTP | 接受 | — | `/health`、`/api/health` 匿名探活，只含版本/运行时长（device_id 已移除） |
+| H4 | HTTP 出站 | 无缺口 | — | b1f A 表 42 条出站调用均已带凭据，本轮复核无新增 |
+| H5 | HTTP | **已修** | `1b347e0` | `X-API-Key` 改 `hmac.compare_digest`；B1j 再补非 ASCII/空串 → 401 |
+
+**审计时可直接带的遗留线索**（不在上表 13 条内，但同批发现）：
+- `AuthDependency` 对无效 token 返回 403（应为 401），当前无实际端点使用，记为**潜在项**；
+- 局域网共享密码比较（`quicklan-main/src-tauri/src/library.rs` `password_matches`）已修并编译验证（`2bd91a5`，`cargo test` 10 passed），属 P0 单列项而非本表条目；
+- 评测口径未定：`--mode multi` 轻量多 Agent 评测仍等预算批准。
 
 ## 0. 结论
 
