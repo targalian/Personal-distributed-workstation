@@ -1,7 +1,7 @@
 {
-  "version": "0.41.15",
-  "commit": "91c7ce9",
-  "released_at": "2026-11-27",
-  "note": "0.41.15 安全修复批次：bootstrap-token 仅 boss、升级横幅/P2P 转义、升级端点鉴权、子任务绑定校验、共享清单接管、白名单分级、WS 握手要求身份、auth_required、API Key 恒定时间比较与归一、共享密码恒定时间比较（V1，MSVC 编译验证）。",
-  "upgrade_hint": "升级后重启 Station/Worker；strict/多用户部署需预置同一 mesh token；Worker 首次接入需配置 ~/.lan_mesh/mesh_token。"
+  "version": "0.41.16",
+  "commit": "f4c81e2",
+  "released_at": "2026-11-28",
+  "note": "0.41.16 Bot 实体与命名批次：B1-bots：Bot 实体与状态机（v19）；B2：命名与寻址（v20）。",
+  "upgrade_hint": "升级后重启 Station/Worker；schema 会自动从 v19 升到 v20（bots.previous_name + uq_bots_owner_name，迁移内做确定性去重，可重入）。"
 }
