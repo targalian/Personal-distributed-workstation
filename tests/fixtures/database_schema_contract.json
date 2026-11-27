@@ -13,6 +13,18 @@
   ],
   [
     "index",
+    "idx_bots_parent",
+    "bots",
+    "CREATE INDEX idx_bots_parent ON bots(parent_bot_id)"
+  ],
+  [
+    "index",
+    "idx_bots_task",
+    "bots",
+    "CREATE INDEX idx_bots_task ON bots(root_task_id)"
+  ],
+  [
+    "index",
     "idx_chat_history_ts",
     "chat_history",
     "CREATE INDEX idx_chat_history_ts\n                ON chat_history(timestamp)"
@@ -154,6 +166,12 @@
     "agents",
     "agents",
     "CREATE TABLE agents (\n                agent_id           TEXT PRIMARY KEY,\n                agent_name         TEXT NOT NULL DEFAULT '',\n                version            TEXT NOT NULL DEFAULT '0.1.0',\n                device_id          TEXT NOT NULL DEFAULT '',\n                hostname           TEXT NOT NULL DEFAULT '',\n                ip                 TEXT NOT NULL DEFAULT '',\n                api_port           INTEGER NOT NULL DEFAULT 0,\n                skills             TEXT NOT NULL DEFAULT '[]',\n                tools              TEXT NOT NULL DEFAULT '[]',\n                model_preferences  TEXT NOT NULL DEFAULT '[]',\n                max_concurrent     INTEGER NOT NULL DEFAULT 5,\n                status             TEXT NOT NULL DEFAULT 'idle',\n                current_task_count INTEGER NOT NULL DEFAULT 0,\n                registered_at      REAL NOT NULL DEFAULT 0,\n                last_seen          REAL NOT NULL DEFAULT 0\n            )"
+  ],
+  [
+    "table",
+    "bots",
+    "bots",
+    "CREATE TABLE bots (\n            bot_id          TEXT PRIMARY KEY,\n            root_task_id    TEXT NOT NULL DEFAULT '',\n            pm_id           TEXT NOT NULL DEFAULT '',\n            parent_bot_id   TEXT NOT NULL DEFAULT '',\n            name            TEXT NOT NULL DEFAULT '',\n            state           TEXT NOT NULL DEFAULT 'idle',\n            close_reason    TEXT NOT NULL DEFAULT '',\n            approval_policy TEXT NOT NULL DEFAULT 'never',\n            created_at      REAL NOT NULL DEFAULT 0,\n            updated_at      REAL NOT NULL DEFAULT 0\n        )"
   ],
   [
     "table",

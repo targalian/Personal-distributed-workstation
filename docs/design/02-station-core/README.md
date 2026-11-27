@@ -13,6 +13,7 @@ iter-115 增加 schema v13 与 DeliveryRepository，保存任务执行收据、�
 | 文件/目录 | 职责一句话 |
 |---|---|
 | agent_service.py | AgentService: Yomk service for the Station task domain. |
+| bot_registry.py | Station Bot persistence and atomic idle/running/closed state transitions. |
 | capability_api_service.py | CapabilityApiService: transport-neutral interaction operations behind the original API. |
 | collaboration_repository.py | Persistent takeover state and idempotent collaboration notices. |
 | database.py | SQLite 数据库存储层 - Secretary 端主机注册记录持久化 |
@@ -55,6 +56,7 @@ iter-115 增加 schema v13 与 DeliveryRepository，保存任务执行收据、�
 | station_local_pm.py | 内嵌 PM 执行域 — 本机启停/恢复/注入、队列派发、子 Agent、孤儿迁移。 |
 | station_pm_control.py | PM 远程反向控制与任务 DAG 图读写 — 取消/暂停/注入/图更新。 |
 | station_routes_basic.py | Station 基础路由 — 健康/错误/角色/注册心跳/主机网络/Director (P1 #2 拆分产物) |
+| station_routes_bots.py | Station Bot metadata creation, listing, lookup and closure routes. |
 | station_routes_briefs.py | Project description editing, portable Markdown export and confirmed handoff. |
 | station_routes_chat.py | HTTP contract assembly for independently registered Yomk interaction services. |
 | station_routes_common.py | Station API 路由公共层 — 限流/认证中间件与共享工具 (P1 #2 拆分产物) |
@@ -73,6 +75,7 @@ iter-115 增加 schema v13 与 DeliveryRepository，保存任务执行收据、�
 | task_scheduling_service.py | Task scheduling service shared by HTTP, chat, federation, queues and autoscaling. |
 | task_service.py | TaskService: Yomk service for the Station task domain. |
 | task_submission_service.py | Task submission HTTP service adapting to the shared synchronous scheduling service. |
+| tests/test_bots.py | B1-bots schema upgrades, atomic lifecycle, persistence and guarded Station API. |
 | usage_schema.py | Additional per-call attribution without changing legacy resource-log columns or keys. |
 | workstation_optimizer.py | 工作站常驻自我优化管理器 - 汇聚建议、审批与影子执行。 |
 <!-- /AUTO:module-list -->

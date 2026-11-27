@@ -14,6 +14,7 @@ P1 #2 按路由分层拆分: 原 2500+ 行单文件拆为公共层 + 6 个路由
   - station_routes_worker   内嵌 Worker 端点/P2P/云同步 (始终可用)
   - station_routes_shadow   影子开发提交/查询/守护状态 (始终可用)
   - station_routes_optimization 工作站常驻优化提交/决策/状态 (始终可用)
+  - station_routes_bots     Bot 实体注册与状态查询/关闭 (无需激活 Secretary，沿用统一认证)
 
 设计要点:
   - 所有组件通过 controller 对象访问 (可变引用)
@@ -26,6 +27,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from .logger import get_logger
 from .station_routes_basic import build_basic_routes
+from .station_routes_bots import build_bot_routes
 from .station_routes_chat import build_chat_routes
 from .station_routes_pm import build_pm_routes
 from .station_routes_optimization import build_optimization_routes
@@ -73,6 +75,7 @@ def create_station_router(controller) -> APIRouter:
     from .periodic_routes import build_periodic_routes
     router.include_router(build_periodic_routes(controller))
     router.include_router(build_basic_routes(controller))
+    router.include_router(build_bot_routes(controller))
     router.include_router(build_optimization_routes(controller))
     router.include_router(build_shadow_dev_routes(controller))
     router.include_router(build_task_routes(controller))

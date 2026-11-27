@@ -27,6 +27,7 @@ from typing import Optional, Set
 
 from .config import AppConfig, get_db_path
 from .database import Database
+from .bot_registry import BotRegistry
 from .discovery import DiscoveryService
 from .logger import get_logger
 
@@ -115,6 +116,7 @@ class StationController(
         # 数据库
         db_path = get_db_path(cfg)
         self.db = Database(str(db_path))
+        self.bot_registry = BotRegistry(self.db)
 
         # 共享文件夹
         self.state.shared_folder = SharedFolderManager(cfg.secretary.shared_folder)
