@@ -200,11 +200,40 @@ class BotRegistry:
             (*active.values(), max(1, min(500, limit)))).fetchall()
         return [dict(row) for row in rows]
 
+    def recover(self) -> list[dict]:
+        """把遗留 running 的 Bot 回落到 idle；幂等，返回被恢复的行。"""
+        conn = self.database._get_conn()
+        rows = conn.execute("SELECT bot_id FROM bots WHERE state='running'").fetchall()
+        recovered = []
+        for row in rows:
+            bot_id = row["bot_id"]
+            try:
+                with conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    updated = conn.execute(
+                        "UPDATE bots SET state='idle' WHERE bot_id=? AND state='running'",
+                        (bot_id,))
+                    bot = self.get(bot_id) if updated.rowcount == 1 else None
+                if bot is not None:
+                    recovered.append(bot)
+                    print(f"[Bot] 冷恢复: {bot_id} running -> idle", flush=True)
+            except Exception as exc:
+                print(f"[Bot] WARN 冷恢复失败 bot_id={bot_id}: {exc}", flush=True)
+        return recovered
+
     def _transition(self, bot_id: str, source: str, target: str, reason: str = "") -> dict:
         conn = self.database._get_conn()
         condition = "state != 'closed'" if target == "closed" else "state = ?"
         params = (bot_id,) if target == "closed" else (bot_id, source)
         with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = self.get(bot_id)
+            eligible = current is not None and (
+                current["state"] != "closed" if target == "closed"
+                else current["state"] == source)
+            if eligible and target in {"idle", "closed"}:
+                if any(child["state"] == "running" for child in self.children(bot_id)):
+                    raise BotConflict("子 Bot 未结算")
             updated = conn.execute(
                 f"UPDATE bots SET state=?, updated_at=?, close_reason=? "
                 f"WHERE bot_id=? AND {condition}",

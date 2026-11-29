@@ -427,6 +427,12 @@ class StationLifecycleMixin:
         async def startup_event():
             from .mesh_delivery_service import call_delivery
             from starlette.concurrency import run_in_threadpool
+            try:
+                recovered = self.bot_registry.recover() if getattr(self, "bot_registry", None) else []
+                if recovered:
+                    print(f"[Bot] 启动冷恢复完成: {len(recovered)} 个 running -> idle", flush=True)
+            except Exception as exc:  # 恢复失败不阻断启动
+                print(f"[Bot] 冷恢复失败（不阻断启动）: {exc}", flush=True)
             await run_in_threadpool(call_delivery, self, "start")
             app.state.background_tasks = [asyncio.create_task(self._ws_push_loop())]
 

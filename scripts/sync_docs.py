@@ -42,6 +42,7 @@ MAPPING = {
     "lan_mesh/bot_registry.py": "02-station-core",
     "lan_mesh/station_routes_bots.py": "02-station-core",
     "tests/test_bots.py": "02-station-core",
+    "tests/test_bot_recovery.py": "10-test-loop",
     "tests/test_bot_naming.py": "10-test-loop",
     "lan_mesh/artifact_refs.py": "04-execution-engine",
     "tests/test_artifact_refs.py": "10-test-loop",
