@@ -1,7 +1,7 @@
 {
-  "version": "0.41.16",
-  "commit": "c4e59ed",
-  "released_at": "2026-11-28",
-  "note": "0.41.16 Bot 实体与命名批次：B1-bots：Bot 实体与状态机（v19）；B2：命名与寻址（v20）。",
-  "upgrade_hint": "升级后重启 Station/Worker；schema 会自动从 v19 升到 v20（bots.previous_name + uq_bots_owner_name，迁移内做确定性去重，可重入）。"
+  "version": "0.41.17",
+  "commit": "f9542f2",
+  "released_at": "2026-11-30",
+  "note": "0.41.17（B3）：Bot 冷恢复与直接子结算。",
+  "upgrade_hint": "无 schema 变更（仍为 v20）；升级后重启 Station，启动时会把遗留 running 的 Bot 自动回落 idle，父 Bot 在直接子未结算时 finish/close 返回 409「子 Bot 未结算」。"
 }
