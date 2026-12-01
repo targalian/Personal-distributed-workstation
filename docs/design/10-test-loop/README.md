@@ -25,6 +25,7 @@ iter-115 新增 36 项持久投递行为测试，包含真实 HTTP 断网恢复�
 | test_bug/test_checklist.csv | UI 变更清单 (UI-0xx 编号) |
 | test_bug/ui_change_log.py | Loop Engineering — UI 改动待检登记工具 |
 | test_bug/ui_tests.py | Loop Engineering — 前端 UI 静态白盒验证 |
+| tests/conftest.py | Isolate pytest file logging before project modules are imported. |
 | tests/frontend/ | Node认证并发与Tauri IPC契约回归 |
 | tests/test_application_lifecycle.py | Cooperative lifecycle and draining regressions with controlled blocking windows. |
 | tests/test_artifact_lifecycle.py | Retention safety, scope-preserving replicas and real process crash durability. |
