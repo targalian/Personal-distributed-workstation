@@ -8,7 +8,10 @@ import time
 from typing import Any
 from uuid import uuid4
 
+from .logger import get_logger
 from .schema_upgrade import add_column, execute_schema
+
+logger = get_logger("bot_registry")
 
 
 def migrate_bots(conn: sqlite3.Connection) -> None:
@@ -216,9 +219,9 @@ class BotRegistry:
                     bot = self.get(bot_id) if updated.rowcount == 1 else None
                 if bot is not None:
                     recovered.append(bot)
-                    print(f"[Bot] 冷恢复: {bot_id} running -> idle", flush=True)
+                    logger.info("[Bot] 冷恢复: %s running -> idle", bot_id)
             except Exception as exc:
-                print(f"[Bot] WARN 冷恢复失败 bot_id={bot_id}: {exc}", flush=True)
+                logger.warning("[Bot] WARN 冷恢复失败 bot_id=%s: %s", bot_id, exc)
         return recovered
 
     def _transition(self, bot_id: str, source: str, target: str, reason: str = "") -> dict:

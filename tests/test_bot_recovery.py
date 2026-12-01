@@ -3,6 +3,7 @@
 import ast
 import asyncio
 import inspect
+import logging
 import pickle
 import sqlite3
 from types import SimpleNamespace
@@ -56,7 +57,8 @@ def _mixed_states(registry):
     return bots
 
 
-def test_recover_only_changes_running_state_and_preserves_count(registry, db, capsys):
+def test_recover_only_changes_running_state_and_preserves_count(registry, db, caplog):
+    caplog.set_level(logging.INFO, logger="lan_mesh.bot_registry")
     bots = _mixed_states(registry)
     before = {bot_id: registry.get(bot_id) for bot_id in bots}
     count = db._get_conn().execute("SELECT COUNT(*) FROM bots").fetchone()[0]
@@ -68,9 +70,9 @@ def test_recover_only_changes_running_state_and_preserves_count(registry, db, ca
         if expected["state"] == "running":
             expected["state"] = "idle"
         assert pickle.dumps(registry.get(bot_id)) == pickle.dumps(expected)
-    output = capsys.readouterr().out
     for bot_id in bots[:2]:
-        assert f"[Bot] 冷恢复: {bot_id} running -> idle" in output
+        assert ("lan_mesh.bot_registry", logging.INFO,
+                f"[Bot] 冷恢复: {bot_id} running -> idle") in caplog.record_tuples
 
 
 def test_recover_second_call_is_byte_identical(registry, db):
@@ -96,7 +98,8 @@ def test_recover_after_connection_closed_and_database_reopened(registry, db):
         reopened._get_conn().close()
 
 
-def test_recover_logs_failed_row_and_continues(registry, db, monkeypatch, capsys):
+def test_recover_logs_failed_row_and_continues(registry, db, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="lan_mesh.bot_registry")
     bots = _mixed_states(registry)
     connection = db._get_conn()
 
@@ -120,7 +123,10 @@ def test_recover_logs_failed_row_and_continues(registry, db, monkeypatch, capsys
     assert [bot["bot_id"] for bot in registry.recover()] == [bots[1]]
     assert registry.get(bots[0])["state"] == "running"
     assert registry.get(bots[1])["state"] == "idle"
-    assert f"[Bot] WARN 冷恢复失败 bot_id={bots[0]}: injected row failure" in capsys.readouterr().out
+    assert ("lan_mesh.bot_registry", logging.WARNING,
+            f"[Bot] WARN 冷恢复失败 bot_id={bots[0]}: injected row failure") in caplog.record_tuples
+    assert ("lan_mesh.bot_registry", logging.INFO,
+            f"[Bot] 冷恢复: {bots[1]} running -> idle") in caplog.record_tuples
     assert connection.execute("SELECT COUNT(*) FROM bots").fetchone()[0] == 4
 
 
@@ -208,7 +214,8 @@ def test_startup_source_calls_recover_before_background_work():
 
 
 @pytest.mark.parametrize("mode", ["failure", "absent", "success"])
-def test_startup_recovery_does_not_block_start(mode, monkeypatch, capsys):
+def test_startup_recovery_does_not_block_start(mode, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="lan_mesh.station")
     import lan_mesh.mesh_delivery_service as delivery
     _, node = _startup_node()
     node.decorator_list = []
@@ -221,7 +228,8 @@ def test_startup_recovery_does_not_block_start(mode, monkeypatch, capsys):
     app = SimpleNamespace(state=SimpleNamespace())
     start_delivery = MagicMock()
     monkeypatch.setattr(delivery, "call_delivery", start_delivery)
-    namespace = {"__package__": "lan_mesh", "self": controller, "app": app, "asyncio": asyncio}
+    namespace = {"__package__": "lan_mesh", "self": controller, "app": app,
+                 "asyncio": asyncio, "logger": station_lifecycle.logger}
     module = ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[]))
     exec(compile(module, "<startup_event>", "exec"), namespace)
 
@@ -233,8 +241,10 @@ def test_startup_recovery_does_not_block_start(mode, monkeypatch, capsys):
     start_delivery.assert_called_once_with(controller, "start")
     if mode == "absent":
         recovery.assert_not_called()
+        assert not caplog.records
     else:
         recovery.assert_called_once_with()
-        output = capsys.readouterr().out
-        assert ("[Bot] 冷恢复失败（不阻断启动）: injected startup failure" if mode == "failure"
-                else "[Bot] 启动冷恢复完成: 1 个 running -> idle") in output
+        message = ("[Bot] 冷恢复失败（不阻断启动）: injected startup failure" if mode == "failure"
+                   else "[Bot] 启动冷恢复完成: 1 个 running -> idle")
+        level = logging.WARNING if mode == "failure" else logging.INFO
+        assert ("lan_mesh.station", level, message) in caplog.record_tuples
