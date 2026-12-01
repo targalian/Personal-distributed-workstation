@@ -82,6 +82,7 @@ iter-115 新增 36 项持久投递行为测试，包含真实 HTTP 断网恢复�
 | tests/test_task_benchmark.py | Meaningful offline benchmark validation behavior. |
 | tests/test_web_functionality.py | Authenticated HTTP and WebSocket workflows using real routes and isolated SQLite. |
 | tests/test_workstation_optimizer.py | Tests for the resident workstation optimization workflow. |
+| tests/test_ws_transport_auth.py | Real uvicorn handshakes: pre-accept ASGI closes become HTTP 403 on the wire. |
 | tests/test_yomk_graph.py | Real runtime, coroutine attribution and local viewer lifecycle regression. |
 <!-- /AUTO:module-list -->
 ---

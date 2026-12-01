@@ -1,4 +1,5 @@
-"""B1g: strict/users identity requirements cover both WebSocket surfaces."""
+"""B1g: strict/users identity requirements cover both WebSocket surfaces.
+4401/4003 are in-process ASGI semantics; real transport: test_ws_transport_auth.py."""
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
