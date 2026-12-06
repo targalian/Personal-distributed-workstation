@@ -1,7 +1,7 @@
 {
-  "version": "0.41.17",
-  "commit": "f9542f2",
-  "released_at": "2026-11-30",
-  "note": "0.41.17（B3）：Bot 冷恢复与直接子结算。",
-  "upgrade_hint": "无 schema 变更（仍为 v20）；升级后重启 Station，启动时会把遗留 running 的 Bot 自动回落 idle，父 Bot 在直接子未结算时 finish/close 返回 409「子 Bot 未结算」。"
+  "version": "0.41.18",
+  "commit": "94b3cf4",
+  "released_at": "2026-12-07",
+  "note": "0.41.18（不可见批次）：WS 真实传输层拒绝测试、冷恢复日志进 logger、测试隔离与日志路径强制覆盖。",
+  "upgrade_hint": "无 schema 变更（仍为 v20）；重启 Station 后冷恢复提示改走文件日志，测试不再写真实日志。"
 }
