@@ -398,8 +398,6 @@ class WorkerAgent:
             role_manager=self,
         )
         app.include_router(router)
-        from .approval import build_approval_routes
-        app.include_router(build_approval_routes())
 
         @app.get("/")
         async def root():

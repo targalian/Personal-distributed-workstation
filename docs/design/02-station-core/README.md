@@ -65,11 +65,14 @@ deadline 和一次性回复。参数仅保存 SHA-256 摘要。每次请求有�
 过期和重复回复均为 404。表仅存在内存，重启即丢，没有持久授权可恢复。
 B4 显式注入的 bool responder 仍可用；显式 `responder=None` 仍立即按 no_responder 拒绝。
 
-Station 和独立 Worker 均装配 `POST /api/approvals/{id}`，请求体为
+仅 Station 装配 `POST /api/approvals/{id}`，请求体为
 `{"decision":"allow"}` 或 `{"decision":"deny"}`。端点自身通过
 `resolve_request_identity` 校验 Bearer 身份，仅 boss 可调；viewer/operator/匿名均 403，
 boss 未知 id 为 404，有效待决应答为 200，不依赖外层中间件是否启用。
 该接口只应答同一进程中的待决请求，不提供跨主机审批转发。
+B5 不支持远端 Worker 人工审批，独立 Worker 不挂载审批路由；关闭 dry_run 的
+`ask` 无应答者时超时拒绝，并以 `decision=unavailable` 标明「审批不可用」。
+如需远端审批须另开单，装配身份认证与 WS 回传。
 
 每次登记通过 event_bus 发布 `approval_requested`（含 id/tool/task_id 和摘要），
 最终裁决及审计处理后发布 `approval_resolved`（含 decision/reason）。即使没有 WS

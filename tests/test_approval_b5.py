@@ -292,6 +292,56 @@ def test_worker_defaults_and_explicit_policy(context, tmp_path, monkeypatch):
     assert approval._policy({'config': {'security': {'approval': {'mode': 'ask'}}}})[0] == 'never'
 
 
+@pytest.fixture
+def worker_factory(tmp_path, monkeypatch):
+    from lan_mesh import worker
+    monkeypatch.setattr(worker.Path, 'home', lambda: tmp_path)
+    monkeypatch.setattr(worker, 'load_or_create_device_id', lambda *args, **kwargs: 'test')
+    monkeypatch.setattr(worker, 'SharedFolderManager', Mock())
+    return lambda **policy: WorkerAgent(AppConfig(security={'approval': policy}))
+
+
+def test_worker_has_no_approval_route(worker_factory):
+    app = worker_factory()._create_app()
+    assert not any(route.path.startswith('/api/approvals') for route in app.routes)
+    # No lifespan: this test must not start delivery services or background workers.
+    http = TestClient(app)
+    try:
+        response = http.post('/api/approvals/unknown', json={'decision': 'allow'},
+                             headers={'Authorization': 'Bearer boss-test'})
+        assert response.status_code == 404
+    finally:
+        http.close()
+
+
+def test_worker_ask_without_responder_denies_skill(context, tmp_path, monkeypatch,
+                                                 worker_factory):
+    worker_factory(mode='ask', dry_run=False, timeout_s=0.01)
+    handler = service({'db': context['db']}, tmp_path)
+    execution = Mock(side_effect=AssertionError('must not execute'))
+    monkeypatch.setattr(subprocess, 'run', execution)
+    result = handler._handle_shell_exec({'command': 'echo forbidden'})
+    assert result == dict(error='审批拒绝', status='failed',
+                          decision='unavailable', reason='timeout')
+    execution.assert_not_called()
+    assert audit(context)[-1]['decision'] == 'unavailable'
+    assert not approval._pending
+
+
+def test_worker_default_dry_run_executes_skill_and_audits(context, tmp_path, monkeypatch,
+                                                       worker_factory):
+    worker_factory(mode='ask')
+    handler = service({'db': context['db']}, tmp_path)
+    expected = dict(stdout='normal', stderr='', returncode=0)
+    execution = Mock(return_value=SimpleNamespace(**expected))
+    monkeypatch.setattr(subprocess, 'run', execution)
+    assert handler._handle_shell_exec({'command': 'echo normal'}) == expected
+    execution.assert_called_once()
+    assert (audit(context)[-1]['decision'], audit(context)[-1]['reason']) == (
+        'would_be_denied', 'no_responder')
+    assert not approval._pending
+
+
 def test_config_defaults():
     cfg = ApprovalConfig()
     assert (cfg.mode, cfg.dry_run, cfg.timeout_s) == ('off', True, 30)
