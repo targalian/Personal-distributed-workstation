@@ -135,6 +135,40 @@ def test_late_migration_failure_rolls_back_nothing_from_earlier_versions(legacy,
             "SELECT name FROM sqlite_master WHERE name='late_partial'").fetchall()
 
 
+@pytest.mark.parametrize('failure', ['missing', 'after_ddl'])
+def test_v21_approval_upgrade_failure_is_atomic(tmp_path, monkeypatch, failure):
+    """B4 missing migration and failed audit DDL preserve the full v20 database."""
+    monkeypatch.setattr(Database, 'backup', lambda self: '')
+    monkeypatch.setattr(schema_upgrade, 'backup_root', lambda: tmp_path / 'snapshots')
+    path = tmp_path / 'v20.sqlite3'
+    db = Database(str(path))
+    db.save_task(Task(task_id='preserved', name='before approval', status='accepted'))
+    conn = db._get_conn()
+    conn.execute('DROP TABLE approval_audit')
+    conn.execute("UPDATE schema_meta SET value='20' WHERE key='version'")
+    conn.commit()
+    conn.close()
+    before = dump(path)
+    original = database._MIGRATIONS[21]
+
+    def fail(conn):
+        original(conn)
+        conn.execute("UPDATE tasks SET status='failed'")
+        raise sqlite3.OperationalError('injected v21 approval failure')
+
+    if failure == 'missing':
+        monkeypatch.delitem(database._MIGRATIONS, 21)
+        expected = ValueError
+    else:
+        monkeypatch.setitem(database._MIGRATIONS, 21, fail)
+        expected = sqlite3.OperationalError
+    with pytest.raises(expected):
+        Database(str(path))
+    assert dump(path) == before
+    snapshots = list((tmp_path / 'snapshots').glob('*.sqlite3'))
+    assert len(snapshots) == 1 and dump(snapshots[0]) == before
+
+
 def test_fresh_database_has_no_upgrade_snapshot(tmp_path, monkeypatch):
     monkeypatch.setattr(schema_upgrade, "backup_root", lambda: tmp_path / "snapshots")
     monkeypatch.setattr(Database, "backup", lambda self: "")

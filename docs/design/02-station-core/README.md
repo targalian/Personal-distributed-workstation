@@ -1,5 +1,35 @@
 # 02 Station 核心
 
+## B4 审批 seam（2026-12-08）
+
+`ToolRegistry.call_tool → ToolExecutionService.call_tool` 在 handler 前调用
+`approval.guard(name, params, context)`，返回 `allowed / decision / reason`。
+拒绝统一返回 MCP `content` + `isError=True`，handler 不执行。
+策略顺序为 `LAN_MESH_APPROVAL_MODE` > `security.approval.mode` > **代码默认 `off`**。
+环境变量逐次读取；配置按进程首次读取缓存，配置文件修改需重启。
+
+- `off` 完全旁路：不询问、不写审计、不摘要参数、不访问 DB；可即时覆盖错误配置自救。
+- `never` 每次直接拒绝，裁决写一行。
+- `ask` 每次重新询问；允许仅对当前调用有效，无应答者、异常、无效响应、超时均
+  `unavailable`，不会执行工具。**必须等 B5 交付 `POST /api/approvals` 后才能部署启用
+  `ask`；B4 没有生产应答者，提前启用等于自锁。**
+
+应答者是主机可信注入的 `context['responder'](request) -> bool`，严格接受布尔值。
+`request` 含 tool、参数深拷贝、task_id/subtask_id；不含 handler 或数据库句柄。
+同步等待上限默认 10 秒，可由 `security.approval.timeout_s` 或可信 context 覆盖。
+应答者在 daemon 线程执行，迟到回复仅进入该次私有队列，不能再触发 handler。
+Python 无法强制结束阻塞线程；B5 应答者须自行管理取消与资源上限。
+
+v21 仅新增 `approval_audit`，不修改旧表主键。`ask` 询问与最终裁决各一行；
+参数采用规范化 JSON 的 SHA-256 摘要，不保存原文。审计含时间、任务/子任务、工具、
+裁决、原因和累计耗时，写入通过 `Database._get_conn()` 获取线程本地连接。
+审计失败 fail-closed（DB 不可写时无法保证落盘，返回 unavailable）。`off` 不依赖审计。
+
+可信 context 可注入 `config / db / responder / timeout_s / task_id / subtask_id`，
+默认使用本机配置中的 `secretary.db_path`；运行时从执行 payload 注入任务与子任务 ID，
+工具参数不能覆盖审批 context。Worker 策略未改，也没有新增 HTTP 端点。
+实测与未测边界见 [B4 交接证据](../../reference/b4-approval-evidence.md)。
+
 系统骨架：进程控制器、路由层、基础设施管理器、数据库持久化。
 设计原则: **Station Director 只管「机器」，Secretary 只管「项目」**。
 
@@ -13,6 +43,7 @@ iter-115 增加 schema v13 与 DeliveryRepository，保存任务执行收据、�
 | 文件/目录 | 职责一句话 |
 |---|---|
 | agent_service.py | AgentService: Yomk service for the Station task domain. |
+| approval.py | Approval seam: live policy override, bounded one-shot decisions and digest-only audit. |
 | bot_registry.py | Station Bot persistence and atomic idle/running/closed state transitions. |
 | capability_api_service.py | CapabilityApiService: transport-neutral interaction operations behind the original API. |
 | collaboration_repository.py | Persistent takeover state and idempotent collaboration notices. |
@@ -75,6 +106,7 @@ iter-115 增加 schema v13 与 DeliveryRepository，保存任务执行收据、�
 | task_scheduling_service.py | Task scheduling service shared by HTTP, chat, federation, queues and autoscaling. |
 | task_service.py | TaskService: Yomk service for the Station task domain. |
 | task_submission_service.py | Task submission HTTP service adapting to the shared synchronous scheduling service. |
+| tests/test_approval.py | B4 central approval seam, additive migration and actual dispatch regression evidence. |
 | tests/test_bots.py | B1-bots schema upgrades, atomic lifecycle, persistence and guarded Station API. |
 | usage_schema.py | Additional per-call attribution without changing legacy resource-log columns or keys. |
 | workstation_optimizer.py | 工作站常驻自我优化管理器 - 汇聚建议、审批与影子执行。 |

@@ -175,6 +175,12 @@
   ],
   [
     "table",
+    "approval_audit",
+    "approval_audit",
+    "CREATE TABLE approval_audit (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        ts REAL NOT NULL, task_id TEXT NOT NULL, subtask_id TEXT NOT NULL,\n        tool TEXT NOT NULL, params_digest TEXT NOT NULL,\n        decision TEXT NOT NULL, reason TEXT NOT NULL, elapsed_ms REAL NOT NULL\n    )"
+  ],
+  [
+    "table",
     "bots",
     "bots",
     "CREATE TABLE bots (\n            bot_id          TEXT PRIMARY KEY,\n            root_task_id    TEXT NOT NULL DEFAULT '',\n            pm_id           TEXT NOT NULL DEFAULT '',\n            parent_bot_id   TEXT NOT NULL DEFAULT '',\n            name            TEXT NOT NULL DEFAULT '',\n            state           TEXT NOT NULL DEFAULT 'idle',\n            close_reason    TEXT NOT NULL DEFAULT '',\n            approval_policy TEXT NOT NULL DEFAULT 'never',\n            created_at      REAL NOT NULL DEFAULT 0,\n            updated_at      REAL NOT NULL DEFAULT 0\n        , previous_name TEXT NOT NULL DEFAULT '')"

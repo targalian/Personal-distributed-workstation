@@ -26,7 +26,7 @@ logger = get_logger("database")
 
 _repository_lock = threading.RLock()
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 
 
 def _migration_v1(conn: sqlite3.Connection):
@@ -338,6 +338,7 @@ from .periodic_schema import migrate_periodic
 from .memory_restore import migrate_private_restore
 from .bot_registry import migrate_bot_names
 from .bot_registry import migrate_bots
+from .approval import migrate_approval
 
 _MIGRATIONS: dict[int, callable] = {
     1: _migration_v1,
@@ -360,6 +361,7 @@ _MIGRATIONS: dict[int, callable] = {
     18: migrate_private_restore,
     19: migrate_bots,
     20: migrate_bot_names,
+    21: migrate_approval,
 }
 
 

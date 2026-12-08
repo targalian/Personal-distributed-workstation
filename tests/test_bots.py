@@ -32,8 +32,8 @@ def registry(db):
 
 
 def test_fresh_schema_and_indexes(db):
-    assert SCHEMA_VERSION == 20
-    assert db._get_schema_version(db._get_conn()) == 20
+    assert SCHEMA_VERSION == 21
+    assert db._get_schema_version(db._get_conn()) == 21
     assert [row[1] for row in db._get_conn().execute("PRAGMA table_info(bots)")] == [
         "bot_id", "root_task_id", "pm_id", "parent_bot_id", "name", "state",
         "close_reason", "approval_policy", "created_at", "updated_at", "previous_name"]
@@ -51,7 +51,7 @@ def test_v18_upgrade_preserves_data_and_snapshots(db):
     conn.commit()
     upgraded = Database(str(db.path))
     try:
-        assert upgraded._get_schema_version(upgraded._get_conn()) == 20
+        assert upgraded._get_schema_version(upgraded._get_conn()) == 21
         assert BotRegistry(upgraded).list() == []
         assert upgraded._get_conn().execute("SELECT value FROM preserved").fetchone()[0] == "old data"
         with sqlite3.connect(upgraded.upgrade_backup_path) as snapshot:

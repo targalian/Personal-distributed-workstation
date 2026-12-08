@@ -330,7 +330,8 @@ class ToolRegistry:
     3. 运行时动态注册 (register_tool)
     """
 
-    def __init__(self):
+    def __init__(self, approval_context: Optional[dict] = None):
+        self.approval_context = dict(approval_context or {})
         self._tools: dict[str, dict] = {}
         # 注册内置工具
         for name, entry in BUILTIN_TOOLS.items():

@@ -18,6 +18,11 @@ class ToolExecutionService(ComponentService):
         if not entry:
             return {'content': [{'type': 'text', 'text': f'工具不存在: {name}'}], 'isError': True}
         try:
+            from .approval import guard
+            verdict = guard(name, params, self.owner.approval_context)
+            if not verdict['allowed']:
+                return {'content': [{'type': 'text', 'text':
+                        f"审批拒绝: {verdict['decision']}: {verdict['reason']}"}], 'isError': True}
             result = entry['handler'](params)
             import json
             from .agent_runtime import infer_result_status

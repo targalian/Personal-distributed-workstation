@@ -83,6 +83,7 @@ class RuntimeExecutionService(ComponentService):
         input_data['_fallback_models'] = subtask.get('fallback_models', [])
         input_data['_trace_id'] = trace_id
         input_data['_task_id'] = str(subtask.get('parent_task_id', ''))
+        input_data['_subtask_id'] = str(subtask.get('subtask_id', ''))
         input_data['_project_id'] = str(subtask.get('project_id', ''))
         input_data['_attempt_id'] = str(subtask.get('attempt_id', ''))
         try:

@@ -266,8 +266,8 @@ def test_v19_upgrade_to_v20_adds_naming_schema(tmp_path, monkeypatch):
     upgraded = database.Database(str(path))
     try:
         conn = upgraded._get_conn()
-        assert database.SCHEMA_VERSION == 20
-        assert upgraded._get_schema_version(conn) == 20
+        assert database.SCHEMA_VERSION == 21
+        assert upgraded._get_schema_version(conn) == 21
         assert "previous_name" in {row[1] for row in conn.execute("PRAGMA table_info(bots)")}
         indexes = {row[1]: row[2] for row in conn.execute("PRAGMA index_list(bots)")}
         assert indexes["uq_bots_owner_name"] == 1

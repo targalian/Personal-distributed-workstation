@@ -20,6 +20,10 @@ class RuntimeReactService(ComponentService):
         """Own and close the temporary tool container for this execution."""
         from .tool_registry import ToolRegistry
         registry = ToolRegistry()
+        registry.approval_context = {
+            'task_id': input_data.get('_task_id', ''),
+            'subtask_id': input_data.get('_subtask_id', ''),
+        }
         from .browser_session_service import register_browser_tool
         register_browser_tool(self.owner, input_data, registry)
         try:

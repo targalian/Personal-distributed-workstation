@@ -39,6 +39,8 @@ DOMAINS = [
 # py 条目: 字符串值 = 域编号, 描述自动取模块 docstring 首行
 # 非 py 条目: 元组 (域编号, 手写一句话描述)
 MAPPING = {
+    "lan_mesh/approval.py": "02-station-core",
+    "tests/test_approval.py": "02-station-core",
     "tests/conftest.py": "10-test-loop",
     "lan_mesh/bot_registry.py": "02-station-core",
     "lan_mesh/station_routes_bots.py": "02-station-core",

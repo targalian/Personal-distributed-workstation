@@ -180,8 +180,15 @@ class UserAccount(BaseModel):
     token: str = ""
 
 
+class ApprovalConfig(BaseModel):
+    """B4 approval policy; ask requires the B5 responder API before deployment."""
+    mode: str = "off"
+    timeout_s: float = 10
+
+
 class SecurityConfig(BaseModel):
     """安全配置。"""
+    approval: ApprovalConfig = Field(default_factory=ApprovalConfig)
     bootstrap_mode: str = "auto"  # auto|legacy|strict
     auth_enabled: bool = True    # 是否启用节点间 Token 认证 (P2 #5: 默认启用)
     mesh_token: str = ""        # 显式指定全网共享 token (留空则自动生成/持久化)

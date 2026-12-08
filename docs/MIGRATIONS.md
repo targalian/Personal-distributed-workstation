@@ -1,7 +1,7 @@
 # 数据库迁移号登记表
 
 > 任何 schema 变更先在本表认领号，再改 `lan_mesh/database.py` 的 `SCHEMA_VERSION`。
-> 当前 `SCHEMA_VERSION = 20`；B1-bots 与 B2 属于同一发布批次。
+> 当前 `SCHEMA_VERSION = 21`；B1-bots 与 B2 属于同一发布批次。
 > 2026-11-27 取消 B4/B6/B7 的未实现预留号，实现时取下一个连续号，不固定为 v24/v25/v26。v20 从未发布，本次调整不构成已发布迁移号复用。
 
 ## 规则
@@ -38,7 +38,8 @@
 | 18 | 历史 | `private_restore_jobs` | 已发布 | 0.41.12 发布版 |
 | **19** | **B1-bots Bot 实体与状态机** | `bots` 表 + `idx_bots_task`、`idx_bots_parent` | **本次发布** | `bot_registry.migrate_bots`；**B4 不得使用 v19** |
 | 20 | B2 Bot 命名与寻址 | bots.previous_name 列 + uq_bots_owner_name 唯一索引 | 本次发布 | 迁移函数 bot_registry.migrate_bot_names；含确定性去重（(created_at, rowid) 双键、幂等） |
-| ≥21 | 未认领 | — | free | 实现时取下一个连续号；未实现不预占 |
+| 21 | B4 审批 seam | `approval_audit` 表（仅新增） | 本次发布 | `approval.migrate_approval`；询问与裁决分行 |
+| ≥22 | 未认领 | — | free | 实现时取下一个连续号；未实现不预占 |
 
 ## B2 实现与交接（基线 810eec7）
 

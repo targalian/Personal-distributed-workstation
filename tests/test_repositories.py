@@ -17,7 +17,7 @@ def test_repository_schema_matches_pre_migration(tmp_path):
     # v13+ domain additions are excluded; v19 bots join the exact legacy schema contract. v20 新增 bots.previous_name 与 uq_bots_owner_name，进入精确契约。
     original=[row for row in actual if not row[2].startswith(('mesh_', 'context_', 'usage_call_', 'collaboration_', 'periodic_', 'im_', 'private_restore_'))]
     assert original==expected
-    assert SCHEMA_VERSION==20
+    assert SCHEMA_VERSION==21
 
 
 def test_repositories_keep_thread_local_connection_and_compatible_reads(tmp_path):
