@@ -1,6 +1,6 @@
 {
   "version": "0.41.19",
-  "commit": "5bde4d4",
+  "commit": "aafcadb",
   "released_at": "2026-12-08",
   "note": "0.41.19（B4）：审批 seam 核心——工具调用中央闸门、approval_audit（v21）、策略 off|ask|never，代码默认 off（一键自救）。",
   "upgrade_hint": "schema 自动升到 v21（仅新增 approval_audit）；B4 默认 off，升级后行为与之前一致；ask 需等 B5 交付应答接口后启用。"
