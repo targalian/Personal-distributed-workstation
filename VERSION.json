@@ -1,7 +1,7 @@
 {
-  "version": "0.41.19",
-  "commit": "aafcadb",
+  "version": "0.41.20",
+  "commit": "8b6bc07",
   "released_at": "2026-12-08",
-  "note": "0.41.19（B4）：审批 seam 核心——工具调用中央闸门、approval_audit（v21）、策略 off|ask|never，代码默认 off（一键自救）。",
-  "upgrade_hint": "schema 自动升到 v21（仅新增 approval_audit）；B4 默认 off，升级后行为与之前一致；ask 需等 B5 交付应答接口后启用。"
+  "note": "0.41.20（B5）：技能直跑路径接审批闸门、boss-only 应答接口、30 秒超时、WS 审批事件；Worker 默认 never；dry-run 观察模式默认开（审计 would_be_denied，行为不变）。",
+  "upgrade_hint": "无 schema 变更（仍为 v21）；dry-run 默认开，升级后行为与之前一致；远端 Worker 不挂审批路由（无应答者即拒）。"
 }
