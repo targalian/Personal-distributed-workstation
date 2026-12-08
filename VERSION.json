@@ -1,7 +1,7 @@
 {
-  "version": "0.41.18",
-  "commit": "94b3cf4",
-  "released_at": "2026-12-07",
-  "note": "0.41.18（不可见批次）：WS 真实传输层拒绝测试、冷恢复日志进 logger、测试隔离与日志路径强制覆盖。",
-  "upgrade_hint": "无 schema 变更（仍为 v20）；重启 Station 后冷恢复提示改走文件日志，测试不再写真实日志。"
+  "version": "0.41.19",
+  "commit": "5bde4d4",
+  "released_at": "2026-12-08",
+  "note": "0.41.19（B4）：审批 seam 核心——工具调用中央闸门、approval_audit（v21）、策略 off|ask|never，代码默认 off（一键自救）。",
+  "upgrade_hint": "schema 自动升到 v21（仅新增 approval_audit）；B4 默认 off，升级后行为与之前一致；ask 需等 B5 交付应答接口后启用。"
 }
