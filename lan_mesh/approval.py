@@ -12,6 +12,13 @@ from functools import lru_cache
 from typing import Any
 
 DEFAULT_MODE = 'off'
+_startup_config: Any = None
+
+
+def configure(cfg: Any) -> None:
+    """Inject the effective startup config shared by policy and audit storage."""
+    global _startup_config
+    _startup_config = cfg
 
 
 def migrate_approval(conn: Any) -> None:
@@ -25,9 +32,13 @@ def migrate_approval(conn: Any) -> None:
 
 
 @lru_cache(maxsize=1)
-def _config() -> dict:
+def _fallback_config() -> dict:
     from .config import load_config
     return load_config().model_dump()
+
+
+def _config() -> Any:
+    return _startup_config if _startup_config is not None else _fallback_config()
 
 
 @lru_cache(maxsize=4)
@@ -108,7 +119,7 @@ def guard(name: str, params: dict, context: dict) -> dict:
             return dict(allowed=True, decision='off', reason='bypass')
         digest = hashlib.sha256(json.dumps(params, sort_keys=True, ensure_ascii=False,
                                           default=str).encode()).hexdigest()
-        allowed, decision, reason = False, 'deny', 'policy_never'
+        allowed, decision, reason = False, 'never', 'policy_never'
         if mode == 'ask':
             _audit(context, name, digest, 'ask', 'approval_requested', started)
             timeout = context.get('timeout_s', policy.get('timeout_s', 10))

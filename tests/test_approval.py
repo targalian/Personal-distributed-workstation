@@ -7,6 +7,7 @@ import subprocess
 import threading
 import time
 import types
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -25,7 +26,8 @@ from lan_mesh.worker_routes_basic import build_basic_routes
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch, tmp_path):
     monkeypatch.delenv('LAN_MESH_APPROVAL_MODE', raising=False)
-    monkeypatch.setattr(approval, '_config', lambda: {})
+    monkeypatch.setattr(approval, '_startup_config', None)
+    monkeypatch.setattr(approval, '_fallback_config', lambda: {})
     monkeypatch.setattr(database.Database, 'backup', lambda self: '')
     monkeypatch.setattr(schema_upgrade, 'backup_root', lambda: tmp_path / 'snapshots')
 
@@ -62,7 +64,7 @@ def test_never_denies_without_handler(registry):
     assert result['isError'] and '审批拒绝' in result['content'][0]['text']
     registry._tools['probe']['handler'].assert_not_called()
     audit = rows(registry)
-    assert len(audit) == 1 and audit[0]['decision'] == 'deny'
+    assert len(audit) == 1 and audit[0]['decision'] == 'never'
     assert 'not-in-audit' not in str(tuple(audit[0]))
 
 
@@ -184,6 +186,73 @@ def test_yaml_config_loaded_and_env_overrides(tmp_path, monkeypatch):
     assert approval._policy(context)[0] == 'ask'
     monkeypatch.setenv('LAN_MESH_APPROVAL_MODE', 'off')
     assert approval.guard('probe', {}, context)['allowed']
+
+
+
+@pytest.mark.parametrize(('startup_mode', 'decision', 'audit_decisions'), [
+    ('never', 'never', ['never']),
+    ('ask', 'unavailable', ['ask', 'unavailable']),
+])
+def test_startup_yaml_without_context_config(tmp_path, registry, startup_mode,
+                                             decision, audit_decisions):
+    """Use the real startup load/configure sequence, including its audit DB path."""
+    from lan_mesh.config import load_config
+    config_path = tmp_path / 'custom.yaml'
+    db_path = tmp_path / 'startup-audit.db'
+    config_path.write_text(
+        f'security:\n  approval:\n    mode: {startup_mode}\n'
+        f'secretary:\n  db_path: {json.dumps(str(db_path))}\n', encoding='utf-8')
+    cfg = load_config(str(config_path))
+    approval.configure(cfg)
+    context = {'task_id': 'startup-task', 'subtask_id': 'startup-sub'}
+    try:
+        result = approval.guard('probe', {}, context)
+        assert result['decision'] == decision
+        assert result['allowed'] is False
+        if startup_mode == 'ask':
+            assert result['reason'] == 'no_responder'
+        db = approval._database(str(db_path))
+        audit = db._get_conn().execute('SELECT * FROM approval_audit ORDER BY id').fetchall()
+        assert len(audit) == len(audit_decisions)
+        assert [row['decision'] for row in audit] == audit_decisions
+        assert {(row['task_id'], row['subtask_id']) for row in audit} == {
+            ('startup-task', 'startup-sub')}
+        registry.approval_context = context
+        assert registry.call_tool('probe', {})['isError']
+        registry._tools['probe']['handler'].assert_not_called()
+    finally:
+        approval._database(str(db_path))._get_conn().close()
+        approval._database.cache_clear()
+
+
+@pytest.mark.parametrize(('env', 'context_mode', 'startup_mode', 'fallback_mode', 'expected'), [
+    ('ask', 'never', 'off', 'never', 'ask'),
+    (None, 'ask', 'never', 'off', 'ask'),
+    (None, None, 'never', 'off', 'never'),
+    (None, None, None, 'ask', 'ask'),
+    (None, None, None, None, 'off'),
+])
+def test_config_source_priority(monkeypatch, env, context_mode, startup_mode,
+                                fallback_mode, expected):
+    def config(value):
+        return {} if value is None else {'security': {'approval': {'mode': value}}}
+
+    if env is not None:
+        monkeypatch.setenv('LAN_MESH_APPROVAL_MODE', env)
+    monkeypatch.setattr(approval, '_fallback_config', lambda: config(fallback_mode))
+    if startup_mode is not None:
+        approval.configure(config(startup_mode))
+    context = {} if context_mode is None else {'config': config(context_mode)}
+    assert approval._policy(context)[0] == expected
+
+
+def test_main_configures_approval_immediately_after_load():
+    source = (Path(__file__).resolve().parents[1] / 'main.py').read_text(encoding='utf-8')
+    assert source.count('approval.configure(') == 1
+    assert 'cfg = load_config(args.config)\n    approval.configure(cfg)' in source
+    assert source.index('approval.configure(cfg)') < source.index('controller = StationController(cfg)')
+    assert source.index('approval.configure(cfg)') < source.index('_run_resources_cli(cfg, args)')
+    assert source.index('approval.configure(cfg)') < source.index('agent = WorkerAgent(cfg)')
 
 
 def test_runtime_supplies_task_subtask_audit_ids(tmp_path, registry, monkeypatch):

@@ -5,8 +5,14 @@
 `ToolRegistry.call_tool → ToolExecutionService.call_tool` 在 handler 前调用
 `approval.guard(name, params, context)`，返回 `allowed / decision / reason`。
 拒绝统一返回 MCP `content` + `isError=True`，handler 不执行。
-策略顺序为 `LAN_MESH_APPROVAL_MODE` > `security.approval.mode` > **代码默认 `off`**。
-环境变量逐次读取；配置按进程首次读取缓存，配置文件修改需重启。
+**配置来源与优先级**：`LAN_MESH_APPROVAL_MODE` 环境变量 > context 传入的 config >
+`approval.configure(cfg)` 注入的启动配置 > `load_config()` 兜底 > **代码默认 `off`**。
+`main.py` 在 `cfg = load_config(args.config)` 后紧接着调用 `approval.configure(cfg)`，
+位于 station / worker / resources 角色分支之前，确保 `--config custom.yaml` 的审批策略
+及审计数据库路径在运行时 context 不带 config 时仍生效。context config 存在时整体覆盖
+启动配置；选中的配置缺少审批 mode 时使用代码默认 `off`。
+环境变量逐次读取、优先级最高；未注入启动配置时，兜底配置按进程首次读取缓存。
+配置文件修改需重启。`never` 的返回及审计 decision 为 `never`，表示直接拒绝。
 
 - `off` 完全旁路：不询问、不写审计、不摘要参数、不访问 DB；可即时覆盖错误配置自救。
 - `never` 每次直接拒绝，裁决写一行。

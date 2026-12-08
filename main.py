@@ -86,7 +86,9 @@ def main():
 
     # 加载配置
     from lan_mesh.config import load_config
+    from lan_mesh import approval
     cfg = load_config(args.config)
+    approval.configure(cfg)
 
     # 命令行参数覆盖配置
     if args.name:
