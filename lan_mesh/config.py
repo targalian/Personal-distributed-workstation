@@ -5,10 +5,10 @@
 """
 import os
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class DiscoveryConfig(BaseModel):
@@ -184,6 +184,18 @@ class ApprovalConfig(BaseModel):
     """B4 approval policy; ask requires the B5 responder API before deployment."""
     mode: str = "off"
     timeout_s: float = 10
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def normalize_mode(cls, value: Any) -> str:
+        """Normalize YAML false/off without guessing what true means."""
+        if value is False:
+            return "off"
+        if value is True:
+            raise ValueError('true 语义不明确，请写 "ask" / "never" / "off"')
+        if not isinstance(value, str) or value not in ("ask", "never", "off"):
+            raise ValueError("审批 mode 无效，允许值：ask|never|off")
+        return value
 
 
 class SecurityConfig(BaseModel):

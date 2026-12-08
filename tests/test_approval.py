@@ -1,9 +1,11 @@
 """B4 central approval seam, additive migration and actual dispatch regression evidence."""
 
 import json
+import os
 import sqlite3
 import statistics
 import subprocess
+import sys
 import threading
 import time
 import types
@@ -364,3 +366,98 @@ def test_real_paths_before_after_timings(tmp_path, monkeypatch):
     finally:
         get_service_runtime(registry).close()
         get_service_runtime(runtime).close()
+
+
+@pytest.mark.parametrize('yaml_mode', ['off', 'false', '"ask"'])
+def test_yaml_approval_mode_normalization(tmp_path, yaml_mode):
+    from lan_mesh.config import load_config
+    config_path = tmp_path / 'approval.yaml'
+    config_path.write_text(
+        f'security:\n  approval:\n    mode: {yaml_mode}\n', encoding='utf-8')
+    expected = 'ask' if yaml_mode == '"ask"' else 'off'
+    assert load_config(str(config_path)).security.approval.mode == expected
+
+
+def test_yaml_approval_true_has_explicit_error(tmp_path):
+    from pydantic import ValidationError
+    from lan_mesh.config import load_config
+    config_path = tmp_path / 'approval.yaml'
+    config_path.write_text('security:\n  approval:\n    mode: true\n', encoding='utf-8')
+    with pytest.raises(ValidationError) as error:
+        load_config(str(config_path))
+    assert 'true 语义不明确，请写 "ask" / "never" / "off"' in str(error.value)
+
+
+@pytest.mark.parametrize('yaml_mode', ['"typo"', '1', 'null', '[]', '{}'])
+def test_yaml_approval_invalid_mode_has_allowed_values(tmp_path, yaml_mode):
+    from pydantic import ValidationError
+    from lan_mesh.config import load_config
+    config_path = tmp_path / 'approval.yaml'
+    config_path.write_text(
+        f'security:\n  approval:\n    mode: {yaml_mode}\n', encoding='utf-8')
+    with pytest.raises(ValidationError) as error:
+        load_config(str(config_path))
+    assert '审批 mode 无效，允许值：ask|never|off' in str(error.value)
+
+
+def test_approval_config_default_remains_off():
+    from lan_mesh.config import ApprovalConfig
+    assert ApprovalConfig().mode == 'off'
+
+
+def test_startup_ask_to_unquoted_off_after_restart(tmp_path):
+    """Recover by editing YAML and restarting, with no in-process policy override."""
+    config_path = tmp_path / 'restart.yaml'
+    db_path = tmp_path / 'restart-audit.db'
+    child_code = '''
+import json
+import os
+import sys
+from unittest.mock import Mock
+from lan_mesh import approval
+from lan_mesh.config import load_config
+
+cfg = load_config(sys.argv[1])
+approval.configure(cfg)
+handler = Mock(return_value={'ok': True})
+result = approval.guard('probe', {}, {'task_id': 'restart-task'})
+if result['allowed']:
+    handler({})
+if cfg.security.approval.mode == 'ask':
+    assert result == dict(allowed=False, decision='unavailable', reason='no_responder')
+    handler.assert_not_called()
+else:
+    assert cfg.security.approval.mode == 'off'
+    assert result == dict(allowed=True, decision='off', reason='bypass')
+    handler.assert_called_once_with({})
+print('RESTART_RESULT ' + json.dumps(dict(pid=os.getpid(), result=result,
+                                         handler_calls=handler.call_count)))
+'''
+    env = os.environ.copy()
+    env.pop('LAN_MESH_APPROVAL_MODE', None)
+    # Keep real Database startup backups inside this test's temporary directory.
+    env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path), PYTHONIOENCODING='utf-8')
+    results = []
+    for yaml_mode in ['"ask"', 'off']:
+        config_path.write_text(
+            f'security:\n  approval:\n    mode: {yaml_mode}\n'
+            f'secretary:\n  db_path: {json.dumps(str(db_path))}\n', encoding='utf-8')
+        child = subprocess.run(
+            [sys.executable, '-c', child_code, str(config_path)],
+            cwd=Path(__file__).resolve().parents[1], env=env, capture_output=True,
+            text=True, encoding='utf-8', timeout=30, check=True)
+        payload = next(line.removeprefix('RESTART_RESULT ')
+                       for line in child.stdout.splitlines() if line.startswith('RESTART_RESULT '))
+        results.append(json.loads(payload))
+        with sqlite3.connect(db_path) as conn:
+            audit = conn.execute(
+                'SELECT decision, reason, task_id FROM approval_audit ORDER BY id').fetchall()
+        assert audit == [('ask', 'approval_requested', 'restart-task'),
+                         ('unavailable', 'no_responder', 'restart-task')]
+        assert len(audit) == 2  # Off must leave the first process's audit untouched.
+    first, second = results
+    assert first['pid'] != second['pid']
+    assert first['result'] == dict(allowed=False, decision='unavailable', reason='no_responder')
+    assert second['result'] == dict(allowed=True, decision='off', reason='bypass')
+    assert [first['handler_calls'], second['handler_calls']] == [0, 1]
+    print('B4_RESTART ' + json.dumps(dict(processes=results, audit_rows=len(audit))))
