@@ -54,6 +54,17 @@ class RuntimeSkillService(ComponentService):
         """RAG 检索 — 预留接口,当前返回提示。"""
         return {'query': input_data.get('query', ''), 'results': [], 'note': 'RAG 检索尚未实现,需要接入向量数据库'}
 
+    def _approval_error(self, name: str, input_data: dict) -> dict | None:
+        from . import approval
+        context = dict(getattr(self.owner, 'approval_context', {}))
+        context.update(task_id=input_data.get('_task_id', ''),
+                       subtask_id=input_data.get('_subtask_id', ''))
+        verdict = approval.guard(name, input_data, context)
+        if not verdict['allowed']:
+            return dict(error='审批拒绝', status='failed',
+                        decision=verdict['decision'], reason=verdict['reason'])
+        return None
+
     def _handle_shell_exec(self, input_data: dict) -> dict:
         """Shell 命令执行 (沙箱限制)。
 
@@ -62,6 +73,9 @@ class RuntimeSkillService(ComponentService):
         - 工作目录限制在 shared_folder 内
         - 输出截断保护
         """
+        denied = self._approval_error('shell_exec', input_data)
+        if denied is not None:
+            return denied
         command = input_data.get('command', input_data.get('requirement', ''))
         from .tool_registry import mark_git_safe_directory_denied, normalize_tool_timeout
         timeout = normalize_tool_timeout(input_data.get('timeout', 30))
@@ -86,6 +100,9 @@ class RuntimeSkillService(ComponentService):
         - 禁止路径穿越 (../)
         - 写入大小限制
         """
+        denied = self._approval_error('file_ops', input_data)
+        if denied is not None:
+            return denied
         action = input_data.get('action', 'read')
         path = input_data.get('path', '')
         content = input_data.get('content', '')

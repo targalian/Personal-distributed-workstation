@@ -56,6 +56,8 @@ def create_station_router(controller) -> APIRouter:
         controller: StationController 实例 (持有所有可变状态)
     """
     router = APIRouter()
+    from .approval import build_approval_routes
+    router.include_router(build_approval_routes())
     from .delivery_routes import build_delivery_routes
     router.include_router(build_delivery_routes(controller))
     from .private_backup_routes import build_private_backup_routes

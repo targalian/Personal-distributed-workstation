@@ -181,9 +181,10 @@ class UserAccount(BaseModel):
 
 
 class ApprovalConfig(BaseModel):
-    """B4 approval policy; ask requires the B5 responder API before deployment."""
+    """Approval policy with observation enabled by default."""
     mode: str = "off"
-    timeout_s: float = 10
+    dry_run: bool = True
+    timeout_s: float = 30
 
     @field_validator("mode", mode="before")
     @classmethod

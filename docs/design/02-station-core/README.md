@@ -37,6 +37,63 @@ v21 仅新增 `approval_audit`，不修改旧表主键。`ask` 询问与最终�
 工具参数不能覆盖审批 context。Worker 策略未改，也没有新增 HTTP 端点。
 实测与未测边界见 [B4 交接证据](../../reference/b4-approval-evidence.md)。
 
+## B5 非工具路径审批与 dry-run（2026-12-08）
+
+本节覆盖上文 B4 的历史部署限制、默认超时和 Worker 默认策略。
+`RuntimeSkillService._handle_shell_exec / _handle_file_ops` 在执行前统一调用
+`approval.guard`，包括文件 read/write/list/delete。硬拒时返回
+`error / status=failed / decision / reason`，不会运行 subprocess 或文件操作。
+工具调用仍使用 B4 的同一闸门，不修改 off/ask/never 的硬执行语义和配置优先级。
+
+`security.approval` 默认配置为 `mode: off`、`dry_run: true`、`timeout_s: 30`。
+`LAN_MESH_APPROVAL_DRY_RUN=0|1` 每次调用读取，优先于选中配置中的 dry_run。
+默认观察模式将拒绝裁决写为 `would_be_denied`，保留真实 reason，然后执行原处理器一次，
+不向正常返回值添加审批字段。`off` 继续完全旁路、不落审计。
+`never` 的观察原因是 `policy_never`。未配置可信 responder 的 `ask` 观察模式
+不等待人工应答，立即记录 `no_responder`。显式注入的可信 responder 保持 B4 调用
+方式和有界超时：允许仍记 allow，拒绝/异常/超时分别保留
+`responder_denied / invalid_or_failed_responder / timeout`，最终拒绝转为观察审计。
+观察请求立即结束，不接受事后授权。审计故障时观察模式仍维持执行；存储不可写时无法
+保证审计落盘，日志保留 `approval_internal_or_audit_error`。关闭 dry_run 后审计故障硬拒。
+
+关闭 dry_run 的 `ask` 在进程内登记
+`id → {tool, params_digest, task_id, subtask_id, created_at}`，内部另存事件、单调时钟
+deadline 和一次性回复。参数仅保存 SHA-256 摘要。每次请求有独立 id；默认等待 30 秒，
+给 Boss 留出人工阅读和响应时间，同时限制执行线程的等待上限。可信 context.timeout_s
+优先于配置 timeout_s，可供短超时测试使用。无应答超时返回
+`allowed=false / decision=unavailable / reason=timeout`；表项在完成时删除，
+过期和重复回复均为 404。表仅存在内存，重启即丢，没有持久授权可恢复。
+B4 显式注入的 bool responder 仍可用；显式 `responder=None` 仍立即按 no_responder 拒绝。
+
+Station 和独立 Worker 均装配 `POST /api/approvals/{id}`，请求体为
+`{"decision":"allow"}` 或 `{"decision":"deny"}`。端点自身通过
+`resolve_request_identity` 校验 Bearer 身份，仅 boss 可调；viewer/operator/匿名均 403，
+boss 未知 id 为 404，有效待决应答为 200，不依赖外层中间件是否启用。
+该接口只应答同一进程中的待决请求，不提供跨主机审批转发。
+
+每次登记通过 event_bus 发布 `approval_requested`（含 id/tool/task_id 和摘要），
+最终裁决及审计处理后发布 `approval_resolved`（含 decision/reason）。即使没有 WS
+客户端，事件仍进入总线历史；已有 WS sink 会沿用现有广播链路，前端无需变更。
+默认无可信 responder 的 dry-run ask 也发布请求和立即完成事件，无 30 秒停顿。
+
+独立 `WorkerAgent` 启动时以 worker 默认策略装配审批：未显式配置 mode 时使用
+`never`，仍默认 dry_run=true，所以现有作业继续执行并留下观察审计。
+用 Pydantic `exclude_unset=True` 区分默认 off 与明确配置 off；显式 mode 和环境变量
+覆盖依旧有效。普通 Station 的代码默认仍为 off。
+
+验收证据：`tests/test_approval_b5.py` 27 项 + `tests/test_approval.py` 43 项，
+共 **70 passed**（Windows、Python 3.11.2）。B4 回归显式关闭 dry-run，
+保持原有严格拒绝断言。新增测试验证两条技能拒绝后执行函数调用计数为 0、四种文件操作
+均不可绕过、观察模式正常返回且仅执行 1 次、boss 200/viewer 403/未知或迟到 id 404、
+20ms 无人应答超时拒绝、无 UI 事件历史、Worker 默认值及覆盖、真实 Runtime 任务归因。
+
+与 `2ee475c` 原始 RuntimeSkillService 对比：实际执行 echo 和文件写/读/列目录/删除，
+7 轮结果逐字相等，新增 35 条 would_be_denied 审计。除去首轮预热后 6 轮中位数：
+shell **11.09 → 11.26ms**，四次文件操作合计 **2.14 → 3.94ms**。
+这些是本机热态数据，未声称冷启动数据库或现网负载耗时无差异。
+未部署现网、未实测真实浏览器 WS 和进程被杀重启；替代证据分别为基线真实执行对比、
+无 sink 的总线事件测试及既有 WS event_bus 广播装配、纯内存表及未知 id 404 测试。
+
 系统骨架：进程控制器、路由层、基础设施管理器、数据库持久化。
 设计原则: **Station Director 只管「机器」，Secretary 只管「项目」**。
 
@@ -114,6 +171,7 @@ iter-115 增加 schema v13 与 DeliveryRepository，保存任务执行收据、�
 | task_service.py | TaskService: Yomk service for the Station task domain. |
 | task_submission_service.py | Task submission HTTP service adapting to the shared synchronous scheduling service. |
 | tests/test_approval.py | B4 central approval seam, additive migration and actual dispatch regression evidence. |
+| tests/test_approval_b5.py | B5 non-tool enforcement, boss responses, pending events and dry-run parity. |
 | tests/test_bots.py | B1-bots schema upgrades, atomic lifecycle, persistence and guarded Station API. |
 | usage_schema.py | Additional per-call attribution without changing legacy resource-log columns or keys. |
 | workstation_optimizer.py | 工作站常驻自我优化管理器 - 汇聚建议、审批与影子执行。 |

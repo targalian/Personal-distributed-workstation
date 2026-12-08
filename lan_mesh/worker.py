@@ -86,6 +86,8 @@ class WorkerAgent:
     """
 
     def __init__(self, cfg: AppConfig):
+        from . import approval
+        approval.configure(cfg, worker=True)
         self.cfg = cfg
         self.state = WorkerState(role="worker")
 
@@ -396,6 +398,8 @@ class WorkerAgent:
             role_manager=self,
         )
         app.include_router(router)
+        from .approval import build_approval_routes
+        app.include_router(build_approval_routes())
 
         @app.get("/")
         async def root():

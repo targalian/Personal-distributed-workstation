@@ -41,6 +41,7 @@ DOMAINS = [
 MAPPING = {
     "lan_mesh/approval.py": "02-station-core",
     "tests/test_approval.py": "02-station-core",
+    "tests/test_approval_b5.py": "02-station-core",
     "tests/conftest.py": "10-test-loop",
     "lan_mesh/bot_registry.py": "02-station-core",
     "lan_mesh/station_routes_bots.py": "02-station-core",

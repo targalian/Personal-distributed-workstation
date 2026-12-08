@@ -28,6 +28,10 @@ from lan_mesh.worker_routes_basic import build_basic_routes
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch, tmp_path):
     monkeypatch.delenv('LAN_MESH_APPROVAL_MODE', raising=False)
+    # B4 regressions explicitly exercise enforcement; B5 defaults to observation.
+    monkeypatch.setenv('LAN_MESH_APPROVAL_DRY_RUN', '0')
+    monkeypatch.setattr(approval, '_worker_default', False)
+    monkeypatch.setattr(approval, 'DEFAULT_TIMEOUT_S', 0.01)
     monkeypatch.setattr(approval, '_startup_config', None)
     monkeypatch.setattr(approval, '_fallback_config', lambda: {})
     monkeypatch.setattr(database.Database, 'backup', lambda self: '')
@@ -37,7 +41,8 @@ def isolated(monkeypatch, tmp_path):
 @pytest.fixture
 def registry(tmp_path):
     db = database.Database(str(tmp_path / 'audit.db'))
-    registry = ToolRegistry({'db': db, 'config': {}, 'task_id': 'task', 'subtask_id': 'sub'})
+    registry = ToolRegistry({'db': db, 'config': {}, 'task_id': 'task', 'subtask_id': 'sub',
+                             'responder': None})
     registry._tools['probe'] = {'handler': Mock(return_value={'ok': True})}
     yield registry
     get_service_runtime(registry).close()
@@ -206,7 +211,7 @@ def test_startup_yaml_without_context_config(tmp_path, registry, startup_mode,
         f'secretary:\n  db_path: {json.dumps(str(db_path))}\n', encoding='utf-8')
     cfg = load_config(str(config_path))
     approval.configure(cfg)
-    context = {'task_id': 'startup-task', 'subtask_id': 'startup-sub'}
+    context = {'task_id': 'startup-task', 'subtask_id': 'startup-sub', 'responder': None}
     try:
         result = approval.guard('probe', {}, context)
         assert result['decision'] == decision
@@ -420,7 +425,7 @@ from lan_mesh.config import load_config
 cfg = load_config(sys.argv[1])
 approval.configure(cfg)
 handler = Mock(return_value={'ok': True})
-result = approval.guard('probe', {}, {'task_id': 'restart-task'})
+result = approval.guard('probe', {}, {'task_id': 'restart-task', 'responder': None})
 if result['allowed']:
     handler({})
 if cfg.security.approval.mode == 'ask':
