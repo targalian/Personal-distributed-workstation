@@ -4,12 +4,14 @@ import inspect
 import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from starlette.concurrency import run_in_threadpool
 
 from ._vendor.yomk.server import YomkServer, YomkService
+from ._vendor.yomk.msgs import YomkMsg
 from ._vendor.yomk.msgs.server import ResStatus, Response
 
 
@@ -23,10 +25,14 @@ class ServiceError(Exception):
 
 
 @dataclass(frozen=True)
-class ServiceCall:
+class ServiceCall(YomkMsg):
     """Named arguments for an explicitly registered service operation."""
 
     arguments: dict[str, Any] = field(default_factory=dict)
+
+    def clone(self) -> "ServiceCall":
+        """Deep-copy without assigning to a frozen instance’s __dict__."""
+        return deepcopy(self)
 
 
 class ServiceRuntime:
@@ -66,7 +72,7 @@ class ServiceRuntime:
                 raise RuntimeError(f"Service initialization failed: {name}")
             for operation, handler in operations.items():
                 service.install_func(
-                    f"/{operation}", self._wrap(handler), "ServiceCall",
+                    f"/{operation}", self._wrap(handler), ServiceCall.TYPE_NAME,
                     inspect.getdoc(handler) or operation,
                 )
                 self._operations[f"{name}/{operation}"] = inspect.iscoroutinefunction(handler)

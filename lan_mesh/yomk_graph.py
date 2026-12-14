@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Iterator
 
+from ._vendor.yomk.msgs.server import ResStatus
 from ._vendor.yomk_graph import GraphCollector, GraphServer
 from .version import __version__
 
@@ -30,6 +31,9 @@ class RuntimeGraph:
     def refresh(self, server: object) -> None:
         """Cache registered metadata during serialized service composition."""
         response = server.request("/YomkServerInfo/all")
+        if response.status != ResStatus.Succeeded:
+            self._infos = []
+            return
         self._infos = [dict(name=item.service_name, functions=[
             dict(name=f.func_name, message=f.msg_name, description=f.description)
             for f in item.funcs]) for item in response.data.items]

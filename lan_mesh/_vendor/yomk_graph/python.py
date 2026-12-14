@@ -1,8 +1,10 @@
-"""YomkServerPy adapter; framework import is deliberately lazy."""
+"""YomkServerPy adapter."""
 from contextlib import contextmanager
 from contextvars import ContextVar
 import threading
 
+from ..yomk.msgs.server import ResStatus
+from ..yomk.server import __version__
 from .collector import GraphCollector, write_snapshot
 
 
@@ -13,12 +15,11 @@ class PythonObserver:
     they drain. Never owns init/shutdown. Async workers enter as @caller because
     the framework does not propagate the submitting handler's context.
     """
-    def __init__(self, api, *, collector=None, project="Yomk Project", capture=True, resources=True):
-        if api.server() is None:
+    def __init__(self, server, *, collector=None, project="Yomk Project", capture=True, resources=True):
+        if server is None:
             raise RuntimeError("initialize YomkServerPy before attaching the observer")
-        self.api = api
+        self.server = server
         self.collector = collector or GraphCollector(project)
-        self.server = api.server()
         self._caller = ContextVar(f"yomk_graph_caller_{id(self)}", default="@caller")
         self._suppress = ContextVar(f"yomk_graph_suppress_{id(self)}", default=False)
         self._closed = False
@@ -48,19 +49,19 @@ class PythonObserver:
         if getattr(self.server, "_yomk_graph_observer", None) is self:
             del self.server._yomk_graph_observer
 
-    def _request(self, url, pkg=None):
+    def _request(self, url, msg=None):
         if self._suppress.get() or not isinstance(url, str) or url.startswith("/YomkServerInfo/"):
-            return self._original(url, pkg)
+            return self._original(url, msg)
         parts = url.split("/", 2)
         if len(parts) != 3 or not parts[1] or not parts[2]:
-            return self._original(url, pkg)
+            return self._original(url, msg)
         target, endpoint = "/" + parts[1], "/" + parts[2]
         ticket = self.collector.begin(self._caller.get(), target, endpoint)
         token = self._caller.set(target)
         failed = True
         try:
-            response = self._original(url, pkg)
-            failed = response.status != self.api.ResStatus.eOk
+            response = self._original(url, msg)
+            failed = response.status != ResStatus.Succeeded
             return response
         finally:
             self._caller.reset(token)
@@ -76,51 +77,28 @@ class PythonObserver:
             self._caller.reset(token)
 
     def snapshot(self):
-        if self._closed or self.api.server() is not self.server:
+        if self._closed or self.server.shutdown_done:
             raise RuntimeError("observer is detached or Yomk runtime has shut down")
         token = self._suppress.set(True)
         try:
-            response = self.api.server_info_all()
-            if response.status != self.api.ResStatus.eOk:
+            response = self.server.request("/YomkServerInfo/all")
+            if response.status != ResStatus.Succeeded:
                 raise RuntimeError("YomkServerInfo /all query failed")
             infos = [dict(name=item.service_name, functions=[
                 dict(name=func.func_name, message=func.msg_name, description=func.description)
-                for func in item.funcs]) for item in response.data]
+                for func in item.funcs]) for item in response.data.items]
             resources, resource_warnings = self._resources() if self.include_resources else ({}, [])
-            return self.collector.snapshot(infos, version=self.api.version(), resources=resources, warnings=resource_warnings + [
+            return self.collector.snapshot(infos, version=__version__, resources=resources, warnings=resource_warnings + [
                 "连线表示请求方向；返回值沿相反方向，不代表采集了消息内容。",
                 "@caller 表示外部或未知来源；异步提交者、EventLoop/Monitor回调需显式 caller/span 标注。",
                 "只覆盖采集期间实际执行的请求；没有连线不表示没有依赖。",
-                "框架状态码失败不等于业务失败；eOk 内的业务拒绝需项目显式统计。",
+                "框架状态码失败不等于业务失败；状态为 Succeeded 时的业务拒绝需项目显式统计。",
             ])
         finally:
             self._suppress.reset(token)
 
     def _resources(self):
-        # Only whitelisted metadata. Never call Context GET or serialize values/callbacks.
-        resources, warnings = {}, []
-        queries = [
-            ("/YomkContext", "context_info_all", lambda data: [
-                dict(group=group.group_name, keys=[dict(name=key.key, message=key.type_name,
-                     monitors=key.monitor_count, async_monitors=key.async_monitor_count,
-                     checker_on=key.checker_on) for key in group.keys]) for group in data]),
-            ("/YomkEventLoop", "event_loop_info_all", lambda data: [
-                dict(name=loop.loop_name, running=loop.running, pending=loop.pending,
-                     message=loop.msg_name, has_default_func=loop.has_default_func) for loop in data]),
-            ("/YomkFunctionPool", "function_pool_info_all", lambda data: [
-                dict(name=func.func_name, message=func.msg_name, description=func.description)
-                for func in data]),
-        ]
-        for service, method, convert in queries:
-            try:
-                query = getattr(self.api, method)
-                response = query()
-                if response.status != self.api.ResStatus.eOk:
-                    raise RuntimeError("metadata query rejected")
-                resources[service] = convert(response.data)
-            except (AttributeError, TypeError, RuntimeError):
-                warnings.append(service + " 的资源元信息暂不可用；服务清单仍可查看。")
-        return resources, warnings
+        return {}, ["资源元信息采集未为 2.6.16 适配；仅保留服务拓扑"]
 
     def export(self, path):
         write_snapshot(path, self.snapshot())

@@ -130,6 +130,7 @@ MAPPING = {
     "tests/test_runtime_reliability.py": "10-test-loop",
     "lan_mesh/yomk_graph.py": "08-infrastructure",
     "tests/test_yomk_graph.py": "10-test-loop",
+    "tests/test_yomk_runtime_contract.py": "10-test-loop",
     'lan_mesh/skill_knowledge.py': '04-execution-engine',
     'tests/test_builtin_skills.py': '10-test-loop',
     'lan_mesh/builtin_skills/': ('04-execution-engine', 'Yomk C++/Python 与工作站适配内置技能及完整参考资料'),
