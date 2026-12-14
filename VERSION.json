@@ -1,7 +1,7 @@
 {
-  "version": "0.41.20",
-  "commit": "8b6bc07",
-  "released_at": "2026-12-08",
-  "note": "0.41.20（B5）：技能直跑路径接审批闸门、boss-only 应答接口、30 秒超时、WS 审批事件；Worker 默认 never；dry-run 观察模式默认开（审计 would_be_denied，行为不变）。",
-  "upgrade_hint": "无 schema 变更（仍为 v21）；dry-run 默认开，升级后行为与之前一致；远端 Worker 不挂审批路由（无应答者即拒）。"
+  "version": "0.41.21",
+  "commit": "aa32a28",
+  "released_at": "2026-12-14",
+  "note": "0.41.21（YomkServerPy 2.6.16 迁移）：vendor 换底 + 运行时/内省/图适配 + 2.6.16 官方技能与文档同步。",
+  "upgrade_hint": "无 schema 变更（仍为 v21）；重启 Station/Worker 后生效；仍依赖 readerwriterlock。"
 }
