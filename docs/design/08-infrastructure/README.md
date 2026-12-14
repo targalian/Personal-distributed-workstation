@@ -179,10 +179,17 @@ Worker (station_controller 仅传 collect_info_fn/shared_folder，
 历史说明: 早期 Secretary API (register/heartbeat/hosts) 已随
 secretary.py 删除 (P3)，Secretary 端路由由 station_routes_* 承担。
 
+## YomkServerPy 2.6.16 迁移（2026-12-14）
+
+上游 `python` 分支固定在 `9a2589a`，完整提交与许可见 [UPSTREAM.md](../../../lan_mesh/_vendor/yomk/UPSTREAM.md)。
+
+1. 批 1 删除旧单文件版本，将 131 个文件引入 `lan_mesh/_vendor/yomk/`，改写 132 处导入前缀（130 条导入和 2 处注释示例），补齐顶层 `__init__.py`。上游已无 `logging.basicConfig` 调用，旧日志补丁不再需要。
+2. 批 2 将 `ServiceCall(YomkMsg)` 接入消息协议，以 `Response` 和 `ResStatus` 表示调用结果。`describe()` 从 `/YomkServerInfo/all` 返回的 `ServiceInfoList.items` 读取服务列表，服务图同步适配 `PythonObserver`。本批定向回归 45 passed，`sync_docs` 通过（331 条目）。
+3. 批 3 同步四份官方技能文件、工作站开发约定和设计文档，在 wheel 包数据中纳入各子包的 `*.pyi` 与 `py.typed`。
+
 ## iter-104：YomkServerPy 运行时与适配边界
 
-直接引入 YomkServerPy 1.4.20 固定源码；来源提交、许可证与本地修改见
-lan_mesh/_vendor/yomkserverpy/UPSTREAM.md。依赖 readerwriterlock==1.0.9。
+当时引入旧单文件 YomkServerPy 版本（[已由 2.6.16 替换](#yomkserverpy-2616-迁移2026-12-14)）。依赖 readerwriterlock==1.0.9。
 ServiceRuntime 为每个应用创建独立 YomkServer，启动 Context 与 ServerInfo，
 显式注册业务操作、提供拓扑内省与幂等关闭；路由 shutdown 释放运行时，
 app.state.services 和 controller.services 提供相同实例。
@@ -230,7 +237,7 @@ Station 在 strict 启动时初始化出站凭据，收敛成功后保留出站 
 |---|---|---|
 | 2026-10-25 | iter-111 | 统一产品版本和依赖来源，隔离wheel验收；真实双节点环境不可用，待用户放行条件 |
 | 2026-10-25 | iter-105 | 运行时并发首次装配、ensure与request_sync；关闭队列等待器 |
-| 2026-10-25 | iter-104 | YomkServerPy 1.4.20 固定源码接入、每应用独立运行时、async 桥接、内省及生命周期 |
+| 2026-10-25 | iter-104 | 接入旧单文件 YomkServerPy 版本（[已由 2.6.16 替换](#yomkserverpy-2616-迁移2026-12-14)）、每应用独立运行时、async 桥接、内省及生命周期 |
 | 2026-08-29 | iter-60 | F4.2 全自动闭环: rotate_key/switch_pool 升级真实修复写动作 (失效池 paused/耗尽池 exhausted 经 set_pool_status_global 路由剔除, heal 端点透传) + 写动作每日配额 (auto_heal_daily_limit 默认 3) / 连续失败熔断 (错误消失自动复位) + get_auto_heal_status 扩展 |
 | 2026-08-29 | iter-57 | 并发压力验证 (补强#5): ObservabilityConfig 增 api_rate_limit/api_rate_limit_trusted 限流双桶字段 (120/1000, ≤0 禁用); station_routes_common 限流器双桶 + 阈值变化清桶 + /api/health 补登白名单 |
 | 2026-08-29 | iter-58 | 多用户权限 (补强#6 F5.2): SecurityConfig 增 users 字段 (UserAccount: name/role/token, 空表 = 关闭多用户); station_routes_common 增 configure_users/resolve_role/users_configured/list_users_public + 中间件角色分层 + auth-token 收紧 (仅 boss 获 mesh_token) |

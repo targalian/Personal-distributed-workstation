@@ -4,7 +4,7 @@
 
 ## 当前结论
 
-已直接引入 YomkServerPy 1.4.20。阶段 1～7 的迁移与阶段回归完成，阶段 8 的前端、
+已直接引入 YomkServerPy 2.6.16。阶段 1～7 的迁移与阶段回归完成，阶段 8 的前端、
 版本、依赖和发布包代码已完成本机验证。**真实多机演练未完成，尚不能认定全项目已上线验收。**
 当前已知测试节点无法完成健康检查，需要用户提供两台可达的隔离测试节点及联调条件。
 本次源码发布包含原有 iter-103 取消竞态修复和 iter-104～111 重构，按两次业务提交保留归属；通过 sync_push.ps1 同步 Gitee master 与 GitHub CN。源码发布不代表真实多机验收放行。
@@ -33,7 +33,7 @@ flowchart TD
 每个 owner 的服务容器独立创建，兼容方法通过真实 `/Service/operation` 请求进入单一实现。
 业务基类为 YomkService；注册、请求和内省来自实际框架源码。未使用不可重建的进程级
 YomkApi 单例，也没有把 API Key 或持久化业务实体塞入 Context。
-第三方来源、版本、许可证和最小适配记录在 `lan_mesh/_vendor/yomkserverpy/UPSTREAM.md`。
+第三方来源、版本、许可证和最小适配记录在 `lan_mesh/_vendor/yomk/UPSTREAM.md`。
 
 同步服务通过线程池进入 HTTP；异步 handler 在调用者事件循环 await。
 业务失败保持 ServiceError 的状态码/detail，未预期异常继续传播。

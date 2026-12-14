@@ -21,6 +21,9 @@ Work Station (LAN Mesh) 是一个**分布式个人 AI 工作站**：将局域网
 
 ## YomkServerPy 架构迁移（iter-104～111）
 
+[YomkServerPy 2.6.16 迁移（2026-12-14）](08-infrastructure/README.md#yomkserverpy-2616-迁移2026-12-14) 记录源码固定、运行时适配和技能打包变更。
+
+
 已完成后端领域服务、聚合 repository、后台生命周期及前端/发布包代码改造。
 阶段 1～7 完成；阶段 8 本机验证后等待真实双节点演练，尚未宣称全项目已上线验收。
 见[重构评估与完整证据](yomk-refactor-assessment.md)和[实机放行条件](08-infrastructure/yomk-rollout.md)。

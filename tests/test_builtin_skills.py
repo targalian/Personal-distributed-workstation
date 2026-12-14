@@ -40,7 +40,13 @@ def test_skill_package_contains_linked_examples_and_licenses(registry):
         assert item['reference']
         assert item['resources']['examples.md']
         assert 'Apache' in item['resources']['LICENSE.txt']
-        assert 'Yomk' in item['resources']['upstream-skill.md']
+        if name == 'yomkserverpy-modular':
+            assert 'Yomk' in item['resources']['YomkMsg.md']
+            assert item['resources']['SKILL.md']
+            assert item['resources']['reference.md']
+            assert 'upstream-skill.md' not in item['resources']
+        else:
+            assert 'Yomk' in item['resources']['upstream-skill.md']
         assert 'github.com/Solitude-5309/YomkServer' in item['resources']['UPSTREAM.md']
 
 

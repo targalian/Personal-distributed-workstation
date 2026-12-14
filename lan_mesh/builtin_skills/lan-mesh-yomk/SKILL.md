@@ -12,13 +12,18 @@ metadata:
 
 # LAN Mesh 的 Yomk 开发约定
 
-工作站已直接集成 YomkServerPy，先读目标目录 AGENTS.md，再读目标门面及领域服务。
+工作站在 `lan_mesh/_vendor/yomk/` 固定集成 YomkServerPy 2.6.16，先读目标目录 AGENTS.md，再读目标门面及领域服务。
 本技能只约束工作站工程；外部项目按其自身技术栈和用户需求处理。
 
 - 使用 `lan_mesh.service_runtime.ServiceRuntime` 和 `ComponentService`；每个 Station、Worker 或组件 owner
   拥有自己的容器。不要用 `YomkApi.server()` 全局单例替换实例级容器。
+  不要用 `yomk.server._facade` 的进程级全局 init/atexit。每个 `ServiceRuntime` 实例通过
+  `YomkServer.create()` 创建容器，自行管理启动和关闭。
 - 原有公开门面保留参数和返回约定，使用 `call_component(owner, XxxService, operation, **arguments)`
   进入单一业务实现；新领域服务显式声明 `OPERATIONS`，状态和锁归 owner 管理。
+- `ServiceCall` 是 `YomkMsg` 子类。处理器返回 `Response`，成功用 `ResStatus.Succeeded`，
+  执行失败用 `ResStatus.Failed`，消息无效用 `ResStatus.Invalid`。
+- `describe()` 请求 `/YomkServerInfo/all`，确认成功后从 `ServiceInfoList.items` 读取服务列表。
 - 同步调用用 `runtime.request_sync('/Service/op', **arguments)`；异步适配层用
   `await runtime.request('/Service/op', **arguments)`，由封装隔离阻塞工作。总线地址参数为位置参数，业务数据可含 `url`。
 - 纯计算、策略及 SQLite repository 保持普通函数/类，不把每条 SQL 包装成总线请求。

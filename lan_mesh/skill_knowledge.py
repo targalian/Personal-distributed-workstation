@@ -7,7 +7,10 @@ import yaml
 
 
 BUILTIN_SKILLS_DIR = Path(__file__).parent / 'builtin_skills'
-RESOURCE_NAMES = ('reference.md', 'examples.md', 'upstream-skill.md', 'UPSTREAM.md', 'LICENSE.txt')
+RESOURCE_NAMES = (
+    'SKILL.md', 'reference.md', 'examples.md', 'YomkMsg.md',
+    'upstream-skill.md', 'UPSTREAM.md', 'LICENSE.txt',
+)
 
 
 def read_skill_document(directory: Path) -> tuple[dict[str, Any], str]:

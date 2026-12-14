@@ -1,111 +1,182 @@
 # YomkServerPy 工程示例
 
+> 示例0 / 示例7 以框架仓库（YomkServerPy 仓库）`template/project/`、`template/extension/` 为蓝本，核心代码与模板一致，README 为删节版。**模板为权威源：修改模板必须同步本文对应文件段**（模板中 `TemplateProject`/`extension` 即占位符实例）。**生成工程/扩展时优先复制模板目录并替换占位符（复制时排除 `__pycache__` 等构建产物）**；模板目录不存在时按下文逐文件生成。所有 API 均为六模块七入口链式形态（`server()/ctx()/fn_pool()/event_loop()/log()/log_mgr()/srv_info()`，累积前置、无参终结；术语口径唯一权威出处见 [reference.md](reference.md) 开头「术语口径」节）。
+
+## 目录
+
+- [示例0：标准工程模板（创建新工程时必须生成）](#示例0标准工程模板创建新工程时必须生成)
+- [示例1：扩展业务服务（在已有工程中添加新服务）](#示例1扩展业务服务在已有工程中添加新服务)
+- [示例2：上下文 Checker/Monitor](#示例2上下文-checkermonitor)
+- [示例3：EventLoop 异步事件处理](#示例3eventloop-异步事件处理)
+- [示例4：FunctionPool 公共函数池](#示例4functionpool-公共函数池)
+- [示例5：服务内省（调试）](#示例5服务内省调试)
+- [示例6：日志](#示例6日志)
+- [示例7：创建扩展库（yomk 命名空间并入形态）](#示例7创建扩展库yomk-命名空间并入形态)
+
 ## 示例0：标准工程模板（创建新工程时必须生成）
 
-将 `ProjectName` 替换为用户指定的工程名，所有文件必须完整生成。
+将 `TemplateProject` 替换为用户指定的工程名，所有文件必须完整生成。本节与框架仓库根 `template/project/` 逐文件零漂移（漂移即以模板为准修正本节）。
 
 ### 目录结构
-```
-ProjectName/
+```text
+TemplateProject/
 ├── main.py
 ├── boot/
 │   └── MyBoot.py
 ├── config/
 │   └── config.json
-├── msgs/
-│   └── YomkMsgs.py
+├── interfaces/
+│   ├── ProjectMsg.py
+│   └── ConfigServiceUrl.py
 ├── services/
 │   └── ConfigService.py
 ├── typedefine/
 │   └── TypeDefine.py
 ├── test/
 ├── scripts/
+├── check_yomk_server.py
 └── README.md
 ```
 
 ### main.py
 ```python
-import YomkApi
+from yomk.server import server
+from yomk.log import log
 from boot.MyBoot import MyBoot
 
-YomkApi.boot(MyBoot(["/ConfigService"]))
-YomkApi.console_log_info_tag("main", "running, press Enter to exit.")
-input()
+server().boot(MyBoot(["/ConfigService"])).run()
+log().tag("main").info("running, press Enter to exit.")
+try:
+    input()
+except (EOFError, KeyboardInterrupt):
+    pass  # Ctrl-D/Ctrl-C（Windows: Ctrl-Z+Enter / Ctrl-C）同样走优雅关闭（不接住则异常冲垮主线程后依旧挂死）
+# 优雅关闭是生命周期最后一环：不停服则进程退出时解释器先 join 非守护线程
+# （事件循环 worker 永不被 notify），进程挂死——atexit 兜底晚于该 join
+server().shutdown()
 ```
 
 ### boot/MyBoot.py
 ```python
-import YomkApi
 from pathlib import Path
 from typedefine.TypeDefine import CTX_CONFIG_PATH
+from interfaces.ConfigServiceUrl import CFG_GET, CFG_LOAD, CFG_VERSION
+from interfaces.ProjectMsg import ConfigKey
 from services.ConfigService import ConfigService
-from msgs.YomkMsgs import *
+from yomk.boot import YomkBoot
+from yomk.server import server
+from yomk.srv_info import srv_info
+from yomk.event_loop import event_loop
+from yomk.fn_pool import fn_pool
+from yomk.ctx import ctx
+from yomk.log import log
+from yomk.msgs import String
+from yomk.msgs.server import ResStatus, Response
+from yomk.msgs.YomkMsg import unpack
 
 
-class MyBoot(YomkApi.YomkBoot):
+class MyBoot(YomkBoot):
     def __init__(self, srv_names):
         super().__init__()
         self.srv_names = srv_names
 
     def before(self):
-        YomkApi.console_log_info_tag("MyBoot::before", "starting...")
+        log().tag("MyBoot::before").info("starting...")
 
         # 通过 __file__ 推导配置文件路径
         project_dir = Path(__file__).resolve().parent.parent
         config_path = str(project_dir / "config" / "config.json")
-        YomkApi.context_create(CTX_CONFIG_PATH, config_path)
-        YomkApi.console_log_info_tag(
-            "MyBoot::before", "config path: ", config_path)
+        # 上下文值一律消息包：路径以 String 消息写入
+        ctx().key(CTX_CONFIG_PATH).value(String(config_path)).create()
+        log().tag("MyBoot::before").info("config path: ", config_path)
         return 0
 
     def start(self):
         # 服务创建器映射表
         cur_srvs = {
-            "/ConfigService": lambda: ConfigService(YomkApi.server()),
+            "/ConfigService": lambda: ConfigService(server().instance()),
         }
 
         # 根据 srv_names 按需启动服务
         for srv_name in self.srv_names:
             if srv_name in cur_srvs:
-                if YomkApi.add_service(cur_srvs[srv_name](), srv_name) != 0:
+                if server().srv_ptr(cur_srvs[srv_name]()).srv_name(srv_name).add() != 0:
                     return -1
-                YomkApi.console_log_info_tag(
-                    "MyBoot::start", "service ", srv_name, " done")
 
         return 0
 
     def after(self):
-        resp = YomkApi.request("/ConfigService/load", None)
-        if resp.status != YomkApi.ResStatus.eOk:
-            YomkApi.console_log_error_tag(
-                "MyBoot::after", "load config failed: ", resp.msg)
+        # 请求链一律引用 URL 常量（见 interfaces/ConfigServiceUrl.py）
+        resp = server().url(CFG_LOAD).request()
+        if resp.status != ResStatus.Succeeded:
+            log().tag("MyBoot::after").error("load config failed: ", resp.msg)
             return -1
-        YomkApi.console_log_info_tag("MyBoot::after", "started successfully.")
+        log().tag("MyBoot::after").info("started successfully.")
 
-        resp = YomkApi.request("/ConfigService/get", ConfigKey("name"))
-        if resp.status != YomkApi.ResStatus.eOk:
-            YomkApi.console_log_error_tag(
-                "MyBoot::after", "get config name failed: ", resp.msg)
+        resp = server().url(CFG_GET).msg(ConfigKey("name")).request()
+        if resp.status != ResStatus.Succeeded:
+            log().tag("MyBoot::after").error("get config name failed: ", resp.msg)
             return -1
-        YomkApi.console_log_info_tag(
-            "MyBoot::after", "config name: ", resp.data)
+        log().tag("MyBoot::after").info("config name: ", resp.data.value)
 
-        # 测试版本号接口：获取并输出工程版本号（typedefine/TypeDefine.py 定义的 APP_VERSION 常量）
-        resp = YomkApi.request("/ConfigService/version", None)
-        if resp.status != YomkApi.ResStatus.eOk:
-            YomkApi.console_log_error_tag(
-                "MyBoot::after", "get version failed: ", resp.msg)
+        # 验证版本号接口：获取并输出工程版本号（typedefine/TypeDefine.py 定义的 APP_VERSION 常量）
+        resp = server().url(CFG_VERSION).request()
+        if resp.status != ResStatus.Succeeded:
+            log().tag("MyBoot::after").error("get version failed: ", resp.msg)
             return -1
-        YomkApi.console_log_info_tag(
-            "MyBoot::after", "project version: ", resp.data)
+        log().tag("MyBoot::after").info("project version: ", resp.data.value)
 
-        resp = YomkApi.request("/ConfigService/get", ConfigKey("description"))
-        if resp.status != YomkApi.ResStatus.eOk:
-            YomkApi.console_log_error_tag(
-                "MyBoot::after", "get config description failed: ", resp.msg)
+        resp = server().url(CFG_GET).msg(ConfigKey("description")).request()
+        if resp.status != ResStatus.Succeeded:
+            log().tag("MyBoot::after").error("get config description failed: ", resp.msg)
             return -1
-        YomkApi.console_log_info_tag(
-            "MyBoot::after", "config description: ", resp.data)
+        log().tag("MyBoot::after").info("config description: ", resp.data.value)
+
+        # ---- 框架要素演示：内省消费 ----
+        # 经 /YomkServerInfo 查询 ConfigService 函数清单——不读服务源码即可获得每个端点的
+        # 期望消息类型与语义描述（install_func 第三/四参，描述常量见 interfaces/ConfigServiceUrl.py）；
+        # agent/运维据此理解端点契约、自纠调用行为
+        resp = srv_info().srv_name("/ConfigService").functions()
+        if resp.status != ResStatus.Succeeded:
+            log().tag("MyBoot::after").error("introspect functions failed: ", resp.msg)
+            return -1
+        log().tag("MyBoot::after").info(
+            "---- ConfigService 内省（/functions，", len(resp.data), " 个端点）----")
+        for fn in resp.data:
+            # description 为多行语义块（五章节：# Overview / # Inputs / # Outputs / # Behavior / # Notes），原样透出
+            log().tag("MyBoot::after").info(fn.func_name, "  期望消息: ",
+                                            fn.msg_name if fn.msg_name else "(无)", "\n", fn.description)
+
+        # ---- 框架要素演示：异步请求 ----
+        # async_cb(cb) 分面：投出后立即返回，应答在回调内处理，不阻塞启动流程
+        server().url(CFG_GET).async_cb(
+            lambda r: log().tag("MyBoot::after").info(
+                "async get name: ", r.data.value if r.status == ResStatus.Succeeded else r.msg)
+        ).msg(ConfigKey("name")).request()
+
+        # ---- 框架要素演示：EventLoop ----
+        # 线程隔离事件循环：建一个名为 work 的循环，投一条事件，处理器在循环自有线程执行
+        def on_event(msg) -> Response:
+            r = unpack(msg, String)
+            if not r:
+                return Response(ResStatus.Failed, r.error)
+            log().tag("MyBoot::after").info("event loop got: ", r.msg.value)
+            return Response(ResStatus.Succeeded, "ok")
+
+        event_loop().loop("work").handle_fn(on_event).msg_name(String.TYPE_NAME).start()
+        event_loop().msg(String("hello from loop")).loop("work").post()
+
+        # ---- 框架要素演示：FunctionPool ----
+        # 动态公共函数池：运行期按名安装一个函数，随后按名调用（不经 URL 路由，供各处共享复用）
+        def concat(msg) -> Response:
+            r = unpack(msg, String)
+            if not r:
+                return Response(ResStatus.Failed, r.error)
+            return Response(ResStatus.Succeeded, "ok", String(r.msg.value + "!"))
+
+        fn_pool().fn_name("concat").fn(concat).msg_name(String.TYPE_NAME).install()
+        resp = fn_pool().fn_name("concat").msg(String("TemplateProject")).call()
+        if resp.status == ResStatus.Succeeded:
+            log().tag("MyBoot::after").info("fn_pool concat: ", resp.data.value)
 
         return 0
 ```
@@ -114,37 +185,155 @@ class MyBoot(YomkApi.YomkBoot):
 ```python
 """
 Type Define
-统一存放常量定义、宏定义、类型定义等可复用公共定义
+统一存放常量定义、类型定义等可复用公共定义
 """
 
-# Context
+# 上下文键名（ctx 域 /YomkContext）
 CTX_CONFIG_PATH = "config_path"
 
 # 工程版本号（单一来源：本文件）
 APP_VERSION = "0.0.1"
 ```
 
-### msgs/YomkMsgs.py
+### interfaces/ProjectMsg.py
 ```python
-# ConfigService 消息包
-class ConfigKey:
+# ConfigService 消息包（标准形态：继承 YomkMsg 免费得 TYPE_NAME——运行期类型名
+# 自动生成、随类重命名跟随，禁止手写；unpack 精确比对 / install_func 声明 /
+# 错误文案统一消费它，无需任何手写报文名）
+# 与 C++ 版 interfaces/ProjectMsg.h + ProjectPayload.h 对应：Python 无独立
+# Payload 层——YomkMsg 子类字段即载荷，声明即完成 C++ 侧 Payload struct +
+# YOMK_DEFINE_MSG_NS 两步
+
+from yomk.msgs import YomkMsg
+
+
+class ConfigKey(YomkMsg):
     def __init__(self, key: str):
         self.key = key
 
-class ConfigKeyValue:
+
+class ConfigKeyValue(YomkMsg):
     def __init__(self, key: str, value: str):
         self.key = key
         self.value = value
 ```
 
+### interfaces/ConfigServiceUrl.py
+```python
+# /ConfigService/* 工程自有服务 URL 常量与内省描述：与框架各域常量池同风格
+# （参考 yomk/url/extension），URL 常量集中在前、五章节 DESC 常量集中在后
+# （与 URL 按序一一对应，install_func 第三/四参引用；格式惯例见
+# docs/YomkServer.md「内省描述惯例」，内省描述为推荐惯例而非强制）。
+# 与 C++ 版 interfaces/ConfigServiceUrl.h 对应；工程自有服务的常量落工程
+# 本地 interfaces/ 目录（工程是独立程序，不并入框架 yomk.url 常量池）。
+
+# /ConfigService/* —— URL 常量
+CFG_LOAD = "/ConfigService/load"
+CFG_GET = "/ConfigService/get"
+CFG_SET = "/ConfigService/set"
+CFG_RELOAD = "/ConfigService/reload"
+CFG_VERSION = "/ConfigService/version"
+
+# /ConfigService/* —— 内省描述常量（与上方 URL 常量按序一一对应）
+CFG_LOAD_DESC = """
+# Overview
+从上下文指定路径加载配置文件（JSON），整体载入内存配置表。
+
+# Inputs
+无（不带请求包）；配置文件路径取自上下文键 config_path（String 包，缺省空串）。
+
+# Outputs
+data 无负载，msg "ok"。
+
+# Behavior
+同步执行：读取文件并 json 解析后整体替换内存表；dot-path 嵌套键在 /get 时逐段解析，本端点不做展平。
+
+# Notes
+上下文无路径键或值为空串 → Failed；文件打不开或 JSON 解析失败 → Failed（msg 携带路径与异常），此时内存表保留旧值不清空。
+"""
+CFG_GET_DESC = """
+# Overview
+按 dot-path 键查询内存配置值。
+
+# Inputs
+ConfigKey 包，key 为配置键（"a.b.c" 形式逐段下钻）。
+
+# Outputs
+data 为 String 包——值为字符串时原样，非字符串值 JSON 序列化（ensure_ascii=False）；msg "ok"。
+
+# Behavior
+同步纯读，不修改内存表；幂等。
+
+# Notes
+键不存在或路径中间段非 dict → Failed "key not found: <键>"；请求消息非 ConfigKey → Failed（unpack 生成期望/实际类型文案）。
+"""
+CFG_SET_DESC = """
+# Overview
+按 dot-path 键写内存配置值；不落盘。
+
+# Inputs
+ConfigKeyValue 包，key 与 value。
+
+# Outputs
+data 无负载，msg "ok"。
+
+# Behavior
+同步执行：路径中间段缺失时逐级建 dict（setdefault），末段覆盖写；同值重写结果不变（幂等）；持久化需自行实现 /load 的逆操作。
+
+# Notes
+路径中间段遇非 dict → Failed "invalid key path: <键>"；请求消息非 ConfigKeyValue → Failed；不校验键值合法性。
+"""
+CFG_RELOAD_DESC = """
+# Overview
+重新从上下文指定路径读取配置文件，整体替换内存配置表。
+
+# Inputs
+无（不带请求包）；路径取自上下文键 config_path。
+
+# Outputs
+data 无负载，msg "ok"。
+
+# Behavior
+同步执行：与 /load 同一读取逻辑；加载成功整体替换内存表，失败保留旧表（不清空后重试）。
+
+# Notes
+上下文无路径键或值为空串 → Failed；文件打不开或 JSON 解析失败 → Failed 且旧表保留。
+"""
+CFG_VERSION_DESC = """
+# Overview
+返回工程版本号。
+
+# Inputs
+无（不带请求包）。
+
+# Outputs
+data 为 String 包（版本号），msg "ok"。
+
+# Behavior
+同步纯读，不修改任何状态；幂等。
+
+# Notes
+版本号单一来源为 typedefine/TypeDefine.py 的 APP_VERSION 常量（与 C++ 版编译期注入 APP_VERSION 宏口径不同），运行期不可变。
+"""
+```
+
 ### services/ConfigService.py
 ```python
-import YomkApi
 import json
 from typedefine.TypeDefine import CTX_CONFIG_PATH, APP_VERSION
+from interfaces.ConfigServiceUrl import (CFG_GET_DESC, CFG_LOAD_DESC,
+                                         CFG_RELOAD_DESC, CFG_SET_DESC,
+                                         CFG_VERSION_DESC)
+from interfaces.ProjectMsg import ConfigKey, ConfigKeyValue
+from yomk.server import YomkService
+from yomk.ctx import ctx
+from yomk.log import log
+from yomk.msgs import String
+from yomk.msgs.server import ResStatus, Response
+from yomk.msgs.YomkMsg import unpack
 
 
-class ConfigService(YomkApi.YomkService):
+class ConfigService(YomkService):
     def __init__(self, server):
         super().__init__(server)
         self.set_name("/ConfigService")
@@ -152,79 +341,145 @@ class ConfigService(YomkApi.YomkService):
         self.config_json = {}
 
     def init(self):
-        self.install_func("/load", self.load_config)
-        self.install_func("/get", self.get_config)
-        self.install_func("/set", self.set_config)
-        self.install_func("/reload", self.reload_config)
-        self.install_func("/version", self.version)
-        YomkApi.console_log_info_tag("ConfigService::init",
-                                     "install func [ /load /get /set /reload /version ] to ", self.get_name())
+        # 端点声明第三参传 msg.TYPE_NAME（禁止手写字面量，与框架服务同规）；
+        # 第四参内省描述为推荐惯例而非强制，常量与 URL 同置 interfaces/ConfigServiceUrl.py
+        self.install_func("/load", self.load_config, "", CFG_LOAD_DESC)
+        self.install_func("/get", self.get_config, ConfigKey.TYPE_NAME, CFG_GET_DESC)
+        self.install_func("/set", self.set_config, ConfigKeyValue.TYPE_NAME, CFG_SET_DESC)
+        self.install_func("/reload", self.reload_config, "", CFG_RELOAD_DESC)
+        self.install_func("/version", self.version, "", CFG_VERSION_DESC)
+        log().tag("ConfigService::init").info("install func [ /load /get /set /reload /version ] to ", self.get_name())
 
-    def load_config(self, pkg):
-        self.config_path = YomkApi.context_get(CTX_CONFIG_PATH, "")
+    def load_config(self, msg):
+        # 类型化读：msg(String) 声明期望类型，with_default 传同类型消息或 None
+        cfg = ctx().key(CTX_CONFIG_PATH).msg(String).with_default(String("")).get()
+        self.config_path = cfg.value
         if not self.config_path:
-            return YomkApi.YomkResponse(YomkApi.ResStatus.eNo, "config_path not found in context")
+            return Response(ResStatus.Failed, "config_path not found in context")
         try:
             with open(self.config_path, 'r', encoding='utf-8') as f:
                 self.config_json = json.load(f)
         except Exception as e:
-            return YomkApi.YomkResponse(YomkApi.ResStatus.eNo, f"failed to open: {self.config_path}, {e}")
-        YomkApi.console_log_info_tag(
-            "ConfigService::load_config", "loaded: ", self.config_path)
-        return YomkApi.YomkResponse(YomkApi.ResStatus.eOk, "ok")
+            return Response(ResStatus.Failed, f"failed to open: {self.config_path}, {e}")
+        log().tag("ConfigService::load_config").info("loaded: ", self.config_path)
+        return Response(ResStatus.Succeeded, "ok")
 
-    def get_config(self, pkg):
-        tokens = pkg.key.split('.')
+    def get_config(self, msg):
+        # 端点体内 unpack 判真取消息、判假取 r.error（责任在端点作者，框架不做分发校验）；
+        # 失败文案由 unpack 生成——期望/实际双侧均为 TYPE_NAME，零手写报文名
+        r = unpack(msg, ConfigKey)
+        if not r:
+            return Response(ResStatus.Failed, r.error)
+        tokens = r.msg.key.split('.')
         current = self.config_json
         for token in tokens:
             if not isinstance(current, dict) or token not in current:
-                return YomkApi.YomkResponse(YomkApi.ResStatus.eNo, "key not found: " + pkg.key)
+                return Response(ResStatus.Failed, "key not found: " + r.msg.key)
             current = current[token]
 
         if isinstance(current, str):
             value = current
         else:
             value = json.dumps(current, ensure_ascii=False)
-        return YomkApi.YomkResponse(YomkApi.ResStatus.eOk, "ok", value)
+        return Response(ResStatus.Succeeded, "ok", String(value))
 
-    def set_config(self, pkg):
-        tokens = pkg.key.split('.')
+    def set_config(self, msg):
+        r = unpack(msg, ConfigKeyValue)
+        if not r:
+            return Response(ResStatus.Failed, r.error)
+        tokens = r.msg.key.split('.')
         current = self.config_json
         for token in tokens[:-1]:
             if not isinstance(current, dict):
-                return YomkApi.YomkResponse(YomkApi.ResStatus.eNo, "invalid key path: " + pkg.key)
+                return Response(ResStatus.Failed, "invalid key path: " + r.msg.key)
             current = current.setdefault(token, {})
-        current[tokens[-1]] = pkg.value
-        YomkApi.console_log_info_tag(
-            "ConfigService::set_config", "set ", pkg.key, " = ", pkg.value)
-        return YomkApi.YomkResponse(YomkApi.ResStatus.eOk, "ok")
+        current[tokens[-1]] = r.msg.value
+        log().tag("ConfigService::set_config").info("set ", r.msg.key, " = ", r.msg.value)
+        return Response(ResStatus.Succeeded, "ok")
 
-    def reload_config(self, pkg):
+    def reload_config(self, msg):
+        # reload 先回取 context 中的 config_path，缺失即 Failed
+        cfg = ctx().key(CTX_CONFIG_PATH).msg(String).with_default(String("")).get()
+        self.config_path = cfg.value
+        if not self.config_path:
+            return Response(ResStatus.Failed, "config_path not found in context")
         try:
             with open(self.config_path, 'r', encoding='utf-8') as f:
                 self.config_json = json.load(f)
         except Exception as e:
-            return YomkApi.YomkResponse(YomkApi.ResStatus.eNo, f"failed to reload: {self.config_path}, {e}")
-        YomkApi.console_log_info_tag(
-            "ConfigService::reload_config", "reloaded: ", self.config_path)
-        return YomkApi.YomkResponse(YomkApi.ResStatus.eOk, "ok")
+            return Response(ResStatus.Failed, f"failed to reload: {self.config_path}, {e}")
+        log().tag("ConfigService::reload_config").info("reloaded: ", self.config_path)
+        return Response(ResStatus.Succeeded, "ok")
 
-    def version(self, pkg):
-        # 版本号来自 typedefine/TypeDefine.py 定义的 APP_VERSION 常量
-        return YomkApi.YomkResponse(YomkApi.ResStatus.eOk, "ok", APP_VERSION)
+    def version(self, msg):
+        # 版本号来自 typedefine/TypeDefine.py 定义的 APP_VERSION 常量；标准消息 String 包承载
+        return Response(ResStatus.Succeeded, "ok", String(APP_VERSION))
 ```
 
 ### config/config.json
 ```json
 {
-    "name": "ProjectName",
+    "name": "TemplateProject",
     "description": "Create a new project based on YomkServerPy"
 }
 ```
 
+### check_yomk_server.py
+```python
+#!/usr/bin/env python3
+"""工程环境检查脚本。
+
+用法: python3 check_yomk_server.py（在任意目录执行均可）
+检查 YomkServerPy 运行环境（whl 安装后天然可达，本脚本只做检查）
+跨平台: 原 bash 时代结束，Windows 直接 python check_yomk_server.py
+"""
+import importlib.util
+import sys
+from pathlib import Path
+
+# 工程根 = 本脚本所在目录（绝对路径，供结尾启动命令整行复制，不依赖调用方 cwd）
+PROJECT_ROOT = Path(__file__).resolve().parent
+
+
+def setup_stdio() -> None:
+    """stdout 统一 UTF-8（Windows 控制台默认代码页可能为 GBK）。"""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
+def main() -> int:
+    setup_stdio()
+    print("== YomkServerPy 环境检查 ==")
+    print(f"-- python: {sys.version.split()[0]}（{sys.executable}）")
+
+    spec = importlib.util.find_spec("yomk.server")
+    if spec is None or not spec.origin:
+        print("错误: 无法导入 yomk.server（当前环境未安装 YomkServerPy）")
+        cmd = Path(sys.executable).stem
+        print(f"提示: 在 YomkServerPy 源码仓库根执行 {cmd} build_whl.py 一键构建安装，")
+        print(f"  或 {cmd} -m pip install <yomkserverpy whl 路径>")
+        return 1
+
+    import yomk
+    import yomk.server
+
+    print(
+        f"-- yomk 命名空间锚点: yomk.__file__ = {getattr(yomk, '__file__', None)}"
+        "（None 即 PEP 420 命名空间包正常形态）"
+    )
+    print(f"-- 框架版本: {yomk.server.__version__}")
+    print("环境检查通过，复制以下整行启动工程（在任意目录均可执行）：")
+    print(f"    {Path(sys.executable).stem} {PROJECT_ROOT / 'main.py'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+
 ### README.md
 ````markdown
-# ProjectName
+# TemplateProject
 
 基于 [YomkServerPy](https://github.com/Solitude-5309/YomkServerPy) 模块化框架的空白工程模板。
 
@@ -238,84 +493,105 @@ YomkServerPy 是基于 Python 的模块化服务开发框架，核心设计理�
 ### 安装 YomkServerPy
 
 ```bash
-# 在 YomkServerPy 源码目录下，一键编译安装（默认安装到 /opt/yomk，可交互自定义路径）
-./build_ubuntu.sh
+# 在 YomkServerPy 源码目录下，一键构建安装（whl 构建进当前环境 site-packages）
+python3 build_whl.py
+# 或分步: python3 -m build --wheel --outdir dist . && python3 -m pip install dist/yomkserverpy-*.whl
 ```
 
-安装后会自动配置环境变量 `YOMK_PREFIX_PATH` 指向安装路径，并将 `PYTHONPATH` 指向安装路径下的 site-packages（任意终端可 `import YomkApi`）。
+安装后进当前环境 site-packages，任意终端可 `import yomk.server`，无需额外环境变量配置。
 
 ## 工程结构
 
 ```
-ProjectName/
+TemplateProject/
 ├── main.py                 # 程序入口
 ├── boot/
 │   └── MyBoot.py           # 生命周期管理
 ├── config/
 │   └── config.json         # 配置文件
-├── msgs/
-│   └── YomkMsgs.py         # 消息包定义
+├── interfaces/             # 工程对外接口声明集中管理：消息包 + URL/描述常量
+│   ├── ProjectMsg.py       # 消息包定义（继承 YomkMsg，Python 无独立 Payload 层——消息类字段即载荷）
+│   └── ConfigServiceUrl.py # URL 常量与内省描述常量（install_func 第三/四参引用，惯例见 docs/YomkServer.md）
 ├── services/               # 服务实现（按业务分子目录）
 │   └── ConfigService.py
 ├── typedefine/
 │   └── TypeDefine.py       # 公共常量定义（含工程版本号 APP_VERSION）
 ├── test/                   # 单元测试文件
 ├── scripts/                # 项目辅助脚本
-├── check_env.sh            # 环境检查脚本
+├── check_yomk_server.py     # 环境检查脚本
 └── README.md
 ```
 
 | 目录 | 职责 |
 |------|------|
-| `boot/` | 程序生命周期管理（before/start/after），路径推导、Context 创建、按需启动服务 |
+| `boot/` | 程序生命周期管理（before/start/after），路径推导、上下文键创建、按需启动服务 |
 | `config/` | 配置文件目录 |
-| `msgs/` | 所有服务间通信的消息包定义集中管理 |
+| `interfaces/` | 工程对外接口声明集中管理：消息包（ProjectMsg.py）+ URL/语义描述常量（ConfigServiceUrl.py，按服务分子文件，install_func 第三/四参引用） |
 | `services/` | 所有服务实现，按业务类别分子目录存放 |
-| `typedefine/` | 常量定义、宏定义、类型别名等公共定义 |
+| `typedefine/` | 常量定义、类型别名等公共定义 |
 
 ## Linux 运行
 
 ```bash
-bash check_env.sh          # 检查 YomkServerPy 运行环境（PYTHONPATH 由框架安装环节配置）
-python main.py
+python3 check_yomk_server.py # 检查 YomkServerPy 运行环境（whl 安装后天然可达），
+                             # 通过时输出可直接复制的启动命令
+python3 main.py
 ```
 
-`check_env.sh` 检查 python3 可用性并验证 `import YomkApi`，输出框架版本；失败时提示 PYTHONPATH 应指向的 site-packages 路径。
+`check_yomk_server.py` 验证 `import yomk.server` 可达（含命名空间锚点），输出框架版本与解释器信息；失败时提示安装命令。
 
-## 生命周期说明
+## 演示的框架要素
 
-`MyBoot` 管理程序三阶段生命周期：
+main.py → boot/MyBoot.py 一条线读完全部要素，启动运行即可在日志中看到各项真实跑通：
 
-| 阶段 | 方法 | 用途 |
+| 要素 | 框架机制 | 演示落点 |
 |------|------|------|
-| 启动前 | `before()` | 创建 Context、EventLoop、注册 FunctionPool、设置日志代理等 |
-| 启动中 | `start()` | 注册并启动服务 |
-| 启动后 | `after()` | 调用服务接口做初始化、自启动任务等 |
+| Boot 三段式生命周期 | `YomkBoot` before/start/after，任一阶段返回非 0 即中止 | `MyBoot` |
+| 服务注册 | 创建器映射表 + `srv_ptr/srv_name().add()` 按需启动 | `MyBoot.start` |
+| 服务与路由 | 派生 `YomkService`，`init()` 内 `install_func`；url = 服务名 + funcName | `ConfigService` |
+| 语义描述与内省 | DESC 五章节描述常量（`install_func` 第四参）+ `srv_info().functions()` 消费 | `interfaces/ConfigServiceUrl.py` / `MyBoot.after` |
+| 自定义消息收发 | 继承 `YomkMsg`（TYPE_NAME 自动全限定）、`unpack` 判真假 | `/get` `/set` |
+| 上下文全局 K-V（/YomkContext） | `ctx().key(k).value(msg).create()` 写、`.msg(cls).with_default(d).get()` 读 | 配置文件路径 |
+| 同步与异步请求 | `url(<常量>).msg(m).request()` / `.async_cb(cb).msg(m).request()` | `MyBoot.after` |
+| EventLoop | `event_loop().loop(n).handle_fn(fn).start()` / `.msg(m).loop(n).post()` | `MyBoot.after` |
+| FunctionPool | `fn_pool().fn_name(n).fn(f).install()` / `.msg(m).call()` | `MyBoot.after` |
+| 日志 | `log().tag(t).info(...)` / `.error(...)` | 全程 |
 
-## 核心组件速查
-
-| 组件 | 用途 | YomkApi 接口 |
-|------|------|--------------|
-| YomkContext | 全局 K-V 状态管理 | `context_create` / `context_get` / `context_set` / `context_destroy` |
-| YomkEventLoop | 线程隔离事件循环 | `event_loop_start` / `event_loop_post` / `event_loop_post_wait` |
-| YomkFunctionPool | 动态公共函数池 | `function_pool_register` / `function_pool_call` |
-| YomkLogger | 多级别日志系统 | `console_log_info` / `console_log_error` / `file_log_create` |
+> 版本号口径：Python 版单一来源为 `typedefine/TypeDefine.py` 的 `APP_VERSION` 常量（C++ 版为 CMake 编译期注入宏；Python 版无构建期注入机制）。
+> 更多框架能力（call 服务内直调、日志代理与文件日志、EventLoop 内省/stop/destroy、FunctionPool 卸载与元信息查询等）模板不演示，见 docs/ 各文档。
 ````
 
----
+**运行输出**（实测：临时目录复制模板工程后运行 `python3 main.py`（stdin=/dev/null，EOF 触发优雅关闭自动退出），YomkServerPy 2.6.2；节选）：
+
+```text
+[2026-12-04 16:16:15.020] [INFO ] [MyBoot::before] [24] starting...
+[2026-12-04 16:16:15.020] [INFO ] [ConfigService::init] [30] install func [ /load /get /set /reload /version ] to  /ConfigService
+[2026-12-04 16:16:15.020] [INFO ] [MyBoot::after] [54] started successfully.
+[2026-12-04 16:16:15.020] [INFO ] [MyBoot::after] [60] config name:  TemplateProject
+[2026-12-04 16:16:15.020] [INFO ] [MyBoot::after] [67] project version:  0.0.1
+[2026-12-04 16:16:15.020] [INFO ] [MyBoot::after] [73] config description:  Create a new project based on YomkServerPy
+[2026-12-04 16:16:15.020] [INFO ] [MyBoot::after] [83] ---- ConfigService 内省（/functions， 5  个端点）----
+...（中略：/get /load /reload /set /version 五端点的期望消息与语义描述逐条输出）...
+[2026-12-04 16:16:15.021] [INFO ] [MyBoot::after] [93] async get name:  TemplateProject
+[2026-12-04 16:16:15.021] [INFO ] [MyBoot::after] [120] fn_pool concat:  TemplateProject!
+[2026-12-04 16:16:15.021] [INFO ] [main] [6] running, press Enter to exit.
+[2026-12-04 16:16:15.022] [INFO ] [MyBoot::after] [103] event loop got:  hello from loop
+```
 
 ## 示例1：扩展业务服务（在已有工程中添加新服务）
 
 演示在示例0基础上添加 `UserService`，展示完整的扩展流程。
 
-### 1. 添加消息包（msgs/YomkMsgs.py 追加）
+### 1. 添加消息包（interfaces/ProjectMsg.py 追加；继承 YomkMsg，TYPE_NAME 自动生成禁止手写）
 ```python
 # UserService 消息包
-class UserQuery:
+from yomk.msgs import YomkMsg
+
+class UserQuery(YomkMsg):
     def __init__(self, user_id: str):
         self.user_id = user_id
 
-class UserInfo:
+class UserInfo(YomkMsg):
     def __init__(self, user_id: str, name: str, age: int):
         self.user_id = user_id
         self.name = name
@@ -324,433 +600,1359 @@ class UserInfo:
 
 ### 2. 创建服务（services/UserService.py）
 ```python
-import YomkApi
-from msgs.YomkMsgs import *
+from interfaces.ProjectMsg import *
+from interfaces.ConfigServiceUrl import CFG_GET   # URL 常量（请求链一律引用常量，不裸写字符串字面量）
 
-class UserService(YomkApi.YomkService):
+class UserService(YomkService):
     def __init__(self, server):
         super().__init__(server)
         self.set_name("/UserService")
 
     def init(self):
-        self.install_func("/get_user", self.get_user)
-        self.install_func("/create_user", self.create_user)
-        print(f"UserService::init install func [ /get_user /create_user ] to {self.get_name()}")
+        # 声明一律传 msg.TYPE_NAME（禁止手写报文串）
+        self.install_func("/get_user", self.get_user, UserQuery.TYPE_NAME)
+        self.install_func("/create_user", self.create_user, UserInfo.TYPE_NAME)
+        log().tag("UserService::init").info("install func [ /get_user /create_user ] to ", self.get_name())
+        return 0
 
-    def get_user(self, pkg):
-        print(f"UserService::get_user query user: {pkg.user_id}")
+    def get_user(self, msg):
+        # 端点体精确校验：unpack 判真取 r.msg、判假取 r.error（框架不做分发校验，责任在端点作者）
+        r = unpack(msg, UserQuery)
+        if not r:
+            return Response(ResStatus.Failed, r.error)
+        log().tag("UserService").info("query user: ", r.msg.user_id)   # 服务体内走日志通道，不用 print
         # 业务逻辑...
-        info = UserInfo(pkg.user_id, "Alice", 25)
-        return YomkApi.YomkResponse(YomkApi.ResStatus.eOk, "ok", info)
+        info = UserInfo(r.msg.user_id, "Alice", 25)
+        return Response(ResStatus.Succeeded, "ok", info)
 
-    def create_user(self, pkg):
-        print(f"UserService::create_user create user: {pkg.name}")
-        # 跨服务调用示例：读取配置
-        cfg_resp = YomkApi.request("/ConfigService/get", ConfigKey("name"))
-        return YomkApi.YomkResponse(YomkApi.ResStatus.eOk, "user created")
+    def create_user(self, msg):
+        log().tag("UserService").info("create user: ", msg.name)
+        # 跨服务调用示例：读取配置（请求链一律引用 URL 常量，不裸写字符串字面量）
+        cfg_resp = server().url(CFG_GET).msg(ConfigKey("name")).request()
+        return Response(ResStatus.Succeeded, "user created")
 ```
+
+> 服务体内的运行信息一律走日志链（`log().tag(...).info(...)`），`print` 只用于测试驱动程序与叙事横幅。
 
 ### 3. 注册到 Boot（boot/MyBoot.py 修改）
 ```python
 # 头部添加
 from services.UserService import UserService
 
-# start() 映射表中添加
+# start() 映射表中添加（lambda 惰性创建 server().instance()，与示例0一致）
 cur_srvs = {
-    "/ConfigService": ConfigService(YomkApi.server()),
-    "/UserService": UserService(YomkApi.server()),
+    "/ConfigService": lambda: ConfigService(server().instance()),
+    "/UserService": lambda: UserService(server().instance()),
 }
 ```
 
 ### 4. 启动列表（main.py 修改）
 ```python
-YomkApi.boot(MyBoot(["/ConfigService", "/UserService"]))
+server().boot(MyBoot(["/ConfigService", "/UserService"])).run()
+```
+
+**运行输出**（实测：`PYTHONPATH=<框架 site-packages> python3 examples/ExampleYomkService.py`（stdin=/dev/null，末尾按回车退出），YomkServerPy 2.6.2，节选。该程序为框架核心 API 全景演示，与示例1 的服务编写方式互为参照）：
+
+```text
+[2026-12-04 16:22:14.837] [INFO ] [arm.demo] [384] 机械臂控制 x YomkService 示例：控制柜一次上电会话贯穿 8 个场景，覆盖服务定义与调用全部用户接口
+[2026-12-04 16:22:14.837] [INFO ] [arm.demo] [385] 日志按 tag 分层：arm.demo=叙事与结果 / arm.boot=启动编排 / arm.motion=运动服务函数体 / arm.telemetry=留痕服务函数体（同步调用在调用方线程执行）
+[2026-12-04 16:22:14.837] [INFO ] [arm.demo] [98] ========== 场景 1：控制柜上电与工位注册（server().version() / server().instance() / server().create() / server().boot().run() / srv_info().services()）==========
+[2026-12-04 16:22:14.838] [INFO ] [arm.demo] [182] [server().version()] version=2.6.2
+[2026-12-04 16:22:14.838] [INFO ] [arm.demo] [183] [server().instance()] instance=ready
+[2026-12-04 16:22:14.838] [INFO ] [arm.motion] [30] init: install /echo (no meta), /move [msgs.MoveCmd] + description
+[2026-12-04 16:22:14.838] [INFO ] [arm.demo] [142] [server().create() /MotionService] ret=0(成功)
+[2026-12-04 16:22:14.838] [INFO ] [arm.boot] [33] before: prepare resources before services (none needed here)
+[2026-12-04 16:22:14.838] [INFO ] [arm.boot] [38] start: register services from creator map
+[2026-12-04 16:22:14.838] [INFO ] [arm.telemetry] [33] 留痕服务实例 #1 创建
+[2026-12-04 16:22:14.838] [INFO ] [arm.telemetry] [52] init: install /record, register telemetry_hook
+[2026-12-04 16:22:14.838] [INFO ] [arm.boot] [51] after: post-start tasks (warmup, notify, ...)
+[2026-12-04 16:22:14.838] [INFO ] [arm.demo] [142] [server().boot().run() ArmBoot] ret=0(成功)
+...（中略）...
+[2026-12-04 16:22:14.838] [INFO ] [arm.demo] [98] ========== 场景 2：通讯自检与寻址异常（server().url().request()）==========
+[2026-12-04 16:22:14.838] [INFO ] [arm.demo] [120] [server().url().request() /MotionService/echo] status=0(Succeeded 成功), msg="echo success", data="echo: ping"
+[2026-12-04 16:22:14.839] [INFO ] [arm.demo] [120] [server().url().request() /GhostService/echo] status=1(Failed 拒绝或不存在), msg="service not found: /GhostService"
 ```
 
 ---
 
-## 示例2：Context Checker/Monitor
+## 示例2：上下文 Checker/Monitor
 
 ```python
-import YomkApi
+from yomk.msgs import String
+from yomk.msgs.ctx import CheckStatus
+from yomk.msgs.YomkMsg import unpack
 
-# 检查函数：只允许非空字符串
-def non_empty_checker(ctx) -> YomkApi.CheckStatus:
-    if not ctx.value or str(ctx.value).strip() == "":
-        return YomkApi.CheckStatus.eReject
-    return YomkApi.CheckStatus.eAccept
+# 检查函数：只允许非空字符串（ctx.value 是消息实例；unpack 结果判真假——判真取 r.msg.value）
+def non_empty_checker(ctx) -> CheckStatus:
+    r = unpack(ctx.value, String)
+    if not r or r.msg.value.strip() == "":
+        return CheckStatus.eReject
+    return CheckStatus.eAccept
 
-# 监控函数：记录变更
+# 监控函数：记录变更（收到的是本次 set 的消息快照，不保证实时——读最新值请再 get()）
 def change_logger(ctx):
-    print(f"key={ctx.key} new_value={ctx.value}")
+    log().tag("monitor").info("key=", ctx.key, " new_value=", ctx.value.value)
 
-# 使用
-YomkApi.context_create("config", "default")
-YomkApi.context_turn_on_checker()
-YomkApi.context_set_checker("config", non_empty_checker)
-YomkApi.context_turn_on_monitor()
-YomkApi.context_set_monitor("config", change_logger)
+server().init()
 
-YomkApi.context_set("config", "new_value")  # 通过检查并触发监控
-YomkApi.context_set("config", "")           # 被拒绝
+# 键级回调只能注册到已存在的键：先 create 再注册（键不存在 Failed "context key '<k>' does not exist"）
+ctx().key("config").value(String("default")).create()
+ctx().key("config").checker_fn(non_empty_checker).apply()          # 同步 checker
+ctx().key("config").monitor_fn(change_logger).apply()              # 同步 monitor（写锁外即时执行）
+ctx().key("config").monitor_fn(change_logger).queued(True).apply() # 异步 monitor：该组单线程池按提交序保序送达
+
+# 组开关：建组默认关，注册回调后必须显式 enable 才生效（disable 只关断、回调保留不删除）
+ctx().group("main").checker().enable()
+ctx().group("main").monitor().enable()
+
+ctx().key("config").value(String("new_value")).set()   # checker 放行 + monitor 触发
+ctx().key("config").value(String("")).set()            # 被拒：Failed（契约 "set context key 'config' rejected by checker"）
+
+# 自定义组：非 main 组首次寻址即惰性自动创建（组不支持销毁、组表只增不减；异步监控池每组自持单线程）
+ctx().group("motion").key("state").value(String("idle")).create()
+ctx().group("motion").key("state").monitor_fn(change_logger).queued(True).apply()
+ctx().group("motion").monitor().enable()                          # 自定义组同样默认关，须显式开
+ctx().group("motion").key("state").value(String("running")).set()
+
+# 类型化读（msg(cls) 必填；with_default 传同 TYPE_NAME 消息或 None；不符记 WARN 回退兜底消息）
+val = ctx().key("config").msg(String).with_default(String("fallback")).get()
+# 读-改-写三段式：get_copy 取独立副本，改完 set 提交（改副本不写穿存储；ctx 写入为值语义——框架 clone 入表）
+copy = ctx().key("config").msg(String).get_copy()
+if copy:
+    copy.value = "patched"
+    ctx().key("config").value(copy).set()
+print(val.value)
+
+# 写路径失败契约（裸链可查 msg）：入参非法 Invalid——
+# "context key is empty"（键空）/ "create context key '<k>' failed: value is empty"（create 时 value 为 None）
+# "set context key '<k>' failed: value is empty"（set 时 value 为 None）/ "group name is empty"（空组名）；
+# 业务未命中/冲突 Failed——
+# "context key '<k>' already exists"（create）/ "context key '<k>' does not exist"（set/destroy/回调注册）
+# "context type not match: key '<k>', msg is not ..., got ..." / "set context key '<k>' rejected by checker"（set）
 ```
+
+服务成员函数作 checker/monitor 时必须弱绑定（服务删除后 checker 自动放行、monitor 自动丢弃，不影响他人）：
+
+```python
+class GuardService(YomkService):
+    def init(self):
+        ctx().key("guard").value(String("on")).create()
+        ctx().key("guard").checker_fn(
+            self.weak_func(self.check, discard="check")).apply()          # 失效形态：放行 CheckStatus.eAccept
+        ctx().key("guard").monitor_fn(
+            self.weak_func(self.on_change, discard="none")).apply()       # 失效形态：返回 None（void）
+        ctx().group("main").checker().enable()
+        return 0
+
+    def check(self, ctx):
+        return CheckStatus.eAccept
+
+    def on_change(self, ctx):
+        log().info("guard changed:", ctx.value)
+```
+
+**运行输出**（实测：`PYTHONPATH=<框架 site-packages> python3 examples/ExampleYomkContext.py`（stdin=/dev/null），YomkServerPy 2.6.2，节选）：
+
+```text
+[2026-12-04 16:22:15.187] [INFO ] [arm.demo] [550] 机械臂控制 x YomkContext 示例：一次作业会话贯穿 8 个场景，覆盖全部上下文 API
+[2026-12-04 16:22:15.188] [INFO ] [arm.demo] [551] 日志按 tag 分层：arm.demo=叙 事与结果 / arm.guard=校验 / arm.watch=通知 / arm.telemetry=上报
+[2026-12-04 16:22:15.188] [INFO ] [arm.demo] [91] ========== 场景 1：控制柜上电 初始化（/YomkContext/create）==========
+[2026-12-04 16:22:15.188] [INFO ] [arm.demo] [109] [/YomkContext/create arm.mode] status=0(Succeeded 成功)
+[2026-12-04 16:22:15.188] [INFO ] [arm.demo] [109] [/YomkContext/create arm.speed_ratio] status=0(Succeeded 成功)
+[2026-12-04 16:22:15.188] [INFO ] [arm.demo] [109] [/YomkContext/create arm.servo_power] status=0(Succeeded 成功)
+[2026-12-04 16:22:15.187] [WARN ] [Yomk] [/home/fastdds/workspace/git_store/YomkServerPython/examples/ExampleYomkContext.py:122] [log_action] context key 'arm.mode' already exists
+[2026-12-04 16:22:15.188] [INFO ] [arm.demo] [109] [/YomkContext/create arm.mode (重复)] status=1(Failed 拒绝或不存在)
+[2026-12-04 16:22:15.188] [INFO ] [arm.demo] [144] [验证] 重复创建同名键 -> Failed(context key 'arm.mode' already exists)：创建排他，更新请用 SET
+...（中略）...
+[2026-12-04 16:22:15.492] [INFO ] [arm.demo] [144] [验证] 键值表已空：机械臂会话结束，共享状态全部下线
+[2026-12-04 16:22:15.493] [INFO ] [arm.demo] [563] ========== 示例结束：按回车退出 ==========
+```
+
+---
 
 ## 示例3：EventLoop 异步事件处理
 
 ```python
-import YomkApi
 import threading
+from yomk.msgs import String
+from yomk.msgs.YomkMsg import unpack
 
-# 事件处理函数
-def task_handler(pkg) -> YomkApi.YomkResponse:
-    print(f"[thread {threading.get_ident()}] processing: {pkg}")
-    return YomkApi.YomkResponse(YomkApi.ResStatus.eOk, "task done")
+def task_handler(msg) -> Response:
+    text = unpack(msg, String)
+    log().tag("worker").info("processing: ", text.msg.value if text else "<non-String>",
+                             " in thread ", threading.get_ident())
+    return Response(ResStatus.Succeeded, "task done")
 
-# 启动事件循环
-YomkApi.event_loop_start("worker_loop", task_handler)
+server().init()
 
-# 异步投递
-YomkApi.event_loop_post("worker_loop", "task_1", None)
+# 启动事件循环（msg_name 为默认处理函数期望消息类型，仅内省元数据；同名再次 start = 续跑不重建，
+# 本次累积的 handle_fn/msg_name 不生效）
+event_loop().loop("worker_loop").handle_fn(task_handler).msg_name(String.TYPE_NAME).start()
 
-# 同步投递（等待结果）
-resp = YomkApi.event_loop_post_wait("worker_loop", "task_2", None)
-if resp.status == YomkApi.ResStatus.eOk:
-    event = resp.data
-    print(f"event result: {event.m_response.msg}")
+# 非阻塞投递（走默认处理函数；tag 仅内省可见，用于观察队列积压）
+event_loop().msg(String("task_1")).loop("worker_loop").tag("billing").post()
 
-# 清理
-YomkApi.event_loop_stop("worker_loop")
-YomkApi.event_loop_destroy("worker_loop")
+# 单次事件临时 handler（优先于默认处理函数）+ 同步投递（阻塞至执行完成）
+(event_loop().msg(String("task_2")).loop("worker_loop")
+    .handle_fn(lambda msg: Response(ResStatus.Succeeded, "ad-hoc done")).post_wait())
+
+# 异步取结果：on_done 回调恰一次，参数即处理函数返回的 Response（worker 线程执行，
+# 只做轻量处理；与 post_wait 互斥）
+(event_loop().msg(String("task_3")).loop("worker_loop")
+    .on_done(lambda r: log().tag("worker").info("async result: ", r.msg)).post())
+
+# 同步取结果：post_wait 返回值即处理函数的执行结果（语义同 request，无包装层）
+resp = (event_loop().msg(String("task_4")).loop("worker_loop")
+        .handle_fn(task_handler).post_wait())
+if resp.status == ResStatus.Succeeded:
+    log().info("event result: ", resp.msg)
+
+# 内省：单循环状态 + 队列头 n 条 tag 采样（EventLoopEntryInfo：loop_name/running/pending_count/has_default_handle_func/msg_name/next_tags）
+event_loop().loop("worker_loop").tag_count(5).info()
+event_loop().loops()            # 全部循环名
+
+# 停止：停线程但保留队列事件 → 再次 start() 续跑（仅续跑停止前已在队列中的事件）；期间投递被拒（契约 Failed）：
+# "event loop '<名>' does not exist"（循环不存在）；"event loop '<名>' not running, post rejected" / "post wait rejected"（已停止）
+event_loop().loop("worker_loop").stop()
+event_loop().msg(String("task_5")).loop("worker_loop").post()   # Failed "event loop '<名>' not running, post rejected"——被拒不入队
+event_loop().loop("worker_loop").start()                # 续跑停止前的存量事件；task_4 不会补跑，如需执行须 start() 后重新 post
+
+# 销毁：停线程 + 清空队列 + 移出循环表，不可续跑
+event_loop().loop("worker_loop").destroy()
 ```
+
+注：`post()` 三态仅表示入队结果，执行结果经 `.on_done(cb)` 回调恰一次（未注册则丢弃；handler 异常/销毁丢弃同样经其以 Failed 终结）；`post_wait()` 返回值即处理函数的执行结果（语义同 request）；事件未带 handler 回落默认处理函数，两者皆空结果为 Failed "event has no handler bound"；工作线程内调用 `post_wait` 触发死锁自检（本线程直接执行该事件就地返回，诊断 `"EventLoop: <loop名> post wait in worker thread detected deadlock, directly execute current event to resolve deadlock"`）；服务成员函数作处理函数或 on_done 回调须 `self.weak_func(...)`。
+
+**运行输出**（实测：`PYTHONPATH=<框架 site-packages> python3 examples/ExampleYomkEventLoop.py`（stdin=/dev/null），YomkServerPy 2.6.2，节选）：
+
+```text
+[2026-12-04 16:22:15.540] [INFO ] [arm.demo] [445] 机械臂产线 x YomkEventLoop 示例：一次班次贯穿 8 个场景，覆盖全部事件循环 API
+[2026-12-04 16:22:15.540] [INFO ] [arm.demo] [446] 日志按 tag 分层：arm.demo=叙 事与结果 / arm.motion=运动循环线程 / arm.teach=示教循环线程
+[2026-12-04 16:22:15.540] [INFO ] [arm.demo] [76] ========== 场景 1：产线开班启 动运动循环（/YomkEventLoop/start(loop+handle_fn+msg_name 全累积) / /YomkEventLoop/entry_info）==========
+[2026-12-04 16:22:15.540] [INFO ] [arm.demo] [94] [/YomkEventLoop/start motionLoop] status=0(Succeeded 成功)
+[2026-12-04 16:22:15.540] [INFO ] [arm.demo] [96] [/YomkEventLoop/entry_info motionLoop] status=0(Succeeded 成功), msg="ok"
+[2026-12-04 16:22:15.540] [INFO ] [arm.demo] [123] [/YomkEventLoop/entry_info] - motionLoop
+[2026-12-04 16:22:15.540] [INFO ] [arm.demo] [124] [/YomkEventLoop/entry_info]     running: on
+[2026-12-04 16:22:15.540] [INFO ] [arm.demo] [126] [/YomkEventLoop/entry_info]     pending: 0
+[2026-12-04 16:22:15.540] [INFO ] [arm.demo] [127] [/YomkEventLoop/entry_info]     defaultFunc: on
+[2026-12-04 16:22:15.540] [INFO ] [arm.demo] [131] [/YomkEventLoop/entry_info]     msgName: yomk.msgs.String
+[2026-12-04 16:22:15.540] [INFO ] [arm.demo] [139] [验证] running=on、defaultFunc=on：专用线程已就绪，未指定函数的事件由 motion_handle 处理
+...（中略）...
+[2026-12-04 16:22:18.752] [INFO ] [arm.demo] [96] [/YomkEventLoop/entry_info motionLoop (已销毁)] status=1(Failed 拒绝或不存在), msg="event loop 'motionLoop' does not exist"
+[2026-12-04 16:22:18.752] [INFO ] [arm.demo] [139] [验证] 对已销毁循环的一切操作 -> Failed(event loop 'motionLoop' does not exist)：not-found 惯例，销毁不可续跑
+[2026-12-04 16:22:18.752] [INFO ] [arm.demo] [458] ========== 示例结束：按回车退出 ==========
+```
+
+---
 
 ## 示例4：FunctionPool 公共函数池
 
 ```python
-import YomkApi
+from yomk.msgs import IntArray, String, unpack
 
-# 定义公共函数
-def validate_amount(pkg) -> YomkApi.YomkResponse:
+def validate_amount(msg) -> Response:
+    r = unpack(msg, String)
+    if not r:
+        return Response(ResStatus.Failed, r.error)
     try:
-        amount = float(pkg)
+        amount = float(r.msg.value)
         if amount <= 0:
-            return YomkApi.YomkResponse(YomkApi.ResStatus.eNo, "invalid amount")
-        return YomkApi.YomkResponse(YomkApi.ResStatus.eOk, "valid")
-    except:
-        return YomkApi.YomkResponse(YomkApi.ResStatus.eNo, "invalid amount")
+            return Response(ResStatus.Failed, "invalid amount")
+        return Response(ResStatus.Succeeded, "valid")
+    except Exception:
+        return Response(ResStatus.Failed, "invalid amount")
 
-# 注册 + 调用（三参声明期望消息类型、四参附函数说明，均仅内省元数据）
-YomkApi.function_pool_register("validate_amount", validate_amount)
-YomkApi.function_pool_register("calc_sum", calc_sum, "String", "计算输入之和")  # 四参：类型 + 说明
-resp = YomkApi.function_pool_call("validate_amount", "100.5")
+def calc_sum(msg) -> Response:
+    r = unpack(msg, IntArray)
+    if not r:
+        return Response(ResStatus.Failed, r.error)
+    return Response(ResStatus.Succeeded, "ok", sum(r.msg.items))
 
-# 单函数内省：命中 msg 恒 "ok"，data 为 FuncInfo 包（func_name/msg_name/description）
-resp = YomkApi.function_pool_info_name("calc_sum")  # eOk, msg_name = "String"，description = "计算输入之和"
+def calc_sum_v2(msg) -> Response:      # 热替换后的新版本实现
+    return calc_sum(msg)
+
+server().init()
+
+# 注册（msg_name/description 仅内省元数据）+ 调用（call 阻塞至函数执行完成，返回值整体进 data）
+fn_pool().fn_name("validate_amount").fn(validate_amount).install()
+fn_pool().fn_name("calc_sum").fn(calc_sum).msg_name(IntArray.TYPE_NAME).description("对整数列表求和").install()
+resp = fn_pool().fn_name("validate_amount").msg(String("100.5")).call()
+
+# 同名重复 install = 运行时热替换（返回 Succeeded，无需先注销；诊断 WARN 与 Response.msg 同串 "function '<名>' already exists, hot-swap to current function"）
+fn_pool().fn_name("calc_sum").fn(calc_sum_v2).install()
+
+# 单函数内省：命中 msg 恒 "ok"，data 为 FunctionEntryInfo 包（func_name/msg_name/description）
+resp = fn_pool().fn_name("calc_sum").info()   # msg_name=IntArray.TYPE_NAME, description="对整数列表求和"
+
+# 注销与未命中口径（not-found 归 Failed 不归 Invalid）
+fn_pool().fn_name("calc_sum").uninstall()          # Succeeded
+fn_pool().fn_name("calc_sum").uninstall()          # Failed（已注销）
+fn_pool().fn_name("calc_sum").msg(IntArray([1, 2])).call()   # Failed（名字不存在）
+
+# 入参非法归 Invalid：空名/空函数（契约 "funcName or func is empty"）
+fn_pool().fn_name("").fn(validate_amount).install()     # Invalid
+fn_pool().fn_name("bad").fn(None).install()             # Invalid
 ```
 
-## 示例5：服务内省（调试）
-
-期望消息类型由 `install_func` 三参形式声明、函数说明由四参声明（均仅作内省元数据，不参与运行时校验；说明经 `/function` 结构化包透出；两参写法兼容，内省无类型）：
+服务成员函数注册进函数池必须弱绑定，并在 `deinit` 主动注销外部登记：
 
 ```python
-class DemoService(YomkApi.YomkService):
+class PoolUserService(YomkService):
     def init(self):
-        self.install_func("/with_type", self.with_type, "MyData")  # 三参：内省可见类型 MyData
-        self.install_func("/with_desc", self.with_desc, "MyData", "函数说明")  # 四参：类型 + 说明
-        self.install_func("/no_type", self.no_type)                # 兼容写法，内省无类型
+        fn_pool().fn_name("pool_task").fn(self.weak_func(self.pool_task)).install()
         return 0
 
-# 服务列表（data 为字符串列表）
-resp = YomkApi.server_info_services()
-# resp.data: ["/DemoService", "/YomkContext", "/YomkEventLoop", ...]
+    def pool_task(self, msg):
+        return Response(ResStatus.Succeeded, "done")
 
-# 指定服务的函数结构化清单（data 为 FuncInfo 列表，与单查同族）
-resp = YomkApi.server_info_functions("/DemoService")
-# resp.data: [FuncInfo("/no_type"), FuncInfo("/with_type", "MyData"),
-#             FuncInfo("/with_desc", "MyData", "函数说明")]
-
-# 单函数元信息（命中 msg 恒 "ok"，data 为 FuncInfo 包：func_name/msg_name/description）
-resp = YomkApi.server_info_function("/DemoService/with_desc")  # eOk, msg_name = "MyData", description = "函数说明"
-resp = YomkApi.server_info_function("/DemoService/with_type")  # eOk, msg_name = "MyData"
-resp = YomkApi.server_info_function("/DemoService/no_type")    # eOk, msg_name 为空串（未声明），description 为空
-resp = YomkApi.server_info_function("/DemoService/not_exist")  # eNo
-
-# 全量拓扑：ServerServiceInfo 层级列表（service_name 服务名 + funcs 函数元信息列表，与单查同族）
-resp = YomkApi.server_info_all()
+    def deinit(self):
+        # 服务删除后弱绑定自动失效（call 得 Failed + "service has been deleted or unregistered, callback ignored."）；
+        # 如需即刻清理表项，可主动注销
+        fn_pool().fn_name("pool_task").uninstall()
 ```
 
-说明：自省读的是运行期服务表，注册/删除即时反映到下一次查询；FunctionPool 动态注册函数的类型元数据由 `function_pool_register` 第三参声明，未声明内省显示为空。四个内置模块另提供模块内层内省三件套（Context 的 `context_info_keys/key/all`、EventLoop 的 `event_loop_info_loops/loop/all`、FunctionPool 的 `function_pool_info_names/name/all`、Logger 的 `logger_info_loggers/logger/all`），API 见 [reference.md](reference.md)。完整可运行示例见仓库 `examples/ExampleYomkServerInfo.py`。
+**运行输出**（实测：`PYTHONPATH=<框架 site-packages> python3 examples/ExampleYomkFunctionPool.py`（stdin=/dev/null），YomkServerPy 2.6.2，节选）：
 
-## 示例6：日志
-
-```python
-# 控制台四级别（无 tag 便捷版缺省 tag "MainLogger"；tag 版 tag 随记录显示并兼作日志器名，首次使用自动创建）
-YomkApi.console_log_info("application started")
-YomkApi.console_log_warn_tag("Security", "suspicious activity")
-
-# 级别开关（全局，只影响控制台；文件日志不受影响）
-YomkApi.off_console_log_debug()   # 同族 on/off_console_log_info/warn/error
-
-# 文件日志：创建日志器 → 写内存缓冲 → 显式落盘为 dir/name.log
-YomkApi.file_log_create("/var/log/myapp", "app")
-YomkApi.file_log_info("app", "application started")   # 同族 warn/error/debug；_tag 版可自定义 tag
-YomkApi.file_log_write("app")
-
-# 删除日志器：单端点同时清理 console/file 两表；未落盘的缓冲自动落盘，
-# 但不删除磁盘上的 .log 文件（数据保全，清理归调用方）
-resp = YomkApi.file_log_delete("app")   # eOk, msg: "deleted console:0 file:1"
-YomkApi.file_log_delete("app")          # eNo（已删除）
-# 注："MainLogger" 无特殊保护，删除后下次写控制台日志会惰性重建
-
-# 控制台日志代理：每条控制台日志先过代理，返回 False 消费该条（不再输出）
-def my_log_proxy(log: YomkApi.Log) -> bool:
-    print(f"[{log.m_tag}] {log.m_log}")
-    return False
-
-YomkApi.set_console_log_proxy(my_log_proxy)
-# 卸载代理：传 None 恢复框架默认控制台输出，
-# logger_info_all() 状态段 proxy_on 随之由 True 回到 False
-YomkApi.set_console_log_proxy(None)
+```text
+[2026-12-04 16:22:18.799] [INFO ] [arm.demo] [342] 机械臂产线 x YomkFunctionPool 示例：一次班次贯穿 6 个场景，覆盖全部函数池 API
+[2026-12-04 16:22:18.799] [INFO ] [arm.demo] [343] 日志按 tag 分层：arm.demo=叙 事与结果 / arm.tool=工具函数体（调用方线程同步执行）
+[2026-12-04 16:22:18.799] [INFO ] [arm.demo] [66] ========== 场景 1：开班登记工 具函数（/YomkFunctionPool/install(name+fn) / /YomkFunctionPool/call）==========
+[2026-12-04 16:22:18.800] [INFO ] [arm.demo] [86] [/YomkFunctionPool/install tool.payloadSum] status=0(Succeeded 成功)
+[2026-12-04 16:22:18.800] [INFO ] [arm.tool] [152] 负载合计工具执行：收到 3 轴负载（调用方线程同步执行）
+[2026-12-04 16:22:18.800] [INFO ] [arm.tool] [157] 负载合计工具完成：payload=25kg
+[2026-12-04 16:22:18.800] [INFO ] [arm.demo] [91] [/YomkFunctionPool/call tool.payloadSum] status=0(Succeeded 成功), msg="payload=25kg", data="25"
+...（中略）...
+[2026-12-04 16:22:18.802] [INFO ] [arm.demo] [134] [验证] 函数清单已空：班次结束，工具柜清空，班次闭环
+[2026-12-04 16:22:18.802] [INFO ] [arm.demo] [352] ========== 示例结束：按回车退出 ==========
 ```
-
-完整可运行示例见仓库 `examples/ExampleYomkLogger.py`（四级别、级别开关、代理消费/放行、文件日志回读与删除后惰性重建）。
 
 ---
 
-## 示例7：创建扩展库（独立扩展包）
+## 示例5：服务内省（调试）
 
-扩展为普通 Python 包（包名与扩展名同名，如 `TemplateExtension`），仅含 `/version` 接口；`install.sh` 将扩展包装入 YomkServerPy 的 site-packages，安装后任意终端可 `import TemplateExtension`。占位符替换：`ExtensionName` → 用户指定名（包目录、import、版本字符串前缀同步替换）。
+期望消息类型由 `install_func` 三参形式声明（**一律传 `msg.TYPE_NAME`**，内省值为全限定 TYPE_NAME）、函数说明由四参声明（均仅作内省元数据，框架不做分发校验——类型校验由端点体内 unpack 的结果承担（判真取 `r.msg`、判假取 `r.error`），见 docs/YomkMsg.md；说明经 `srv_info().fn_url(...).info()` 结构化包透出；两参写法兼容，内省无类型）。**全部内置 48 个端点均已预置五章节内省文本**（`# Overview/# Inputs/# Outputs/# Behavior/# Notes`，常量 `<URL>_DESC` 与 URL 同置 `yomk.url.<域>`，字段名按 Python 实际为无前缀 snake_case），`srv_info().all()` 即可读完端点语义；自定义服务建议沿用同一格式。内省查询走独立域入口 `srv_info()`（`from yomk.srv_info import srv_info`）：
 
-### 目录结构
+```python
+# 五章节内省描述：常量与 URL 常量同置 yomk.url.<域> 常量池
+WITH_DESC = """
+# Overview
+带说明的示例端点。
 
+# Inputs
+MyData 包。
+
+# Outputs
+data 无负载，msg "ok"。
+
+# Behavior
+同步执行，纯读无副作用。
+
+# Notes
+msg 非 MyData → Failed。
+"""
+
+class DemoService(YomkService):
+    def init(self):
+        self.install_func("/with_type", self.with_type, MyData.TYPE_NAME)  # 三参：内省可见类型（TYPE_NAME 全限定）
+        self.install_func("/with_desc", self.with_desc, MyData.TYPE_NAME, WITH_DESC)  # 四参：类型 + 五章节描述
+        self.install_func("/no_type", self.no_type)                # 兼容写法，内省无类型
+        return 0
+
+server().init()
+
+# 服务列表（data 为字符串列表，字典序）
+resp = srv_info().services()
+# resp.data: ["/DemoService", "/YomkContext", "/YomkEventLoop", ...]
+
+# 指定服务的函数结构化清单（data 为 FunctionEntryInfo 列表，与单查同族；服务不存在返回空清单）
+resp = srv_info().srv_name("/DemoService").functions()
+# resp.data: [FunctionEntryInfo("/no_type"), FunctionEntryInfo("/with_type", "MyData"),
+#             FunctionEntryInfo("/with_desc", "MyData", WITH_DESC)]
+
+# 单函数元信息（命中 msg 恒 "ok"，data 为 FunctionEntryInfo 包：func_name/msg_name/description）
+srv_info().fn_url("/DemoService/with_desc").info()  # ok, msg_name="MyData", description=WITH_DESC
+srv_info().fn_url("/DemoService/with_type").info()  # ok, msg_name="MyData"
+srv_info().fn_url("/DemoService/no_type").info()    # ok, msg_name 空串（未声明）
+srv_info().fn_url("/DemoService/not_exist").info()  # Failed
+
+# 全量拓扑：ServiceInfo 层级列表（service_name 服务名 + funcs 函数元信息列表，与单查同族）
+resp = srv_info().all()
 ```
+
+说明：自省读的是运行期服务表，注册/删除即时反映到下一次查询；函数池动态注册函数的类型元数据由 `fn_pool().msg_name(m)` 声明，未声明内省显示为空。四个内置模块另提供模块内层内省链（上下文的 `ctx().keys()/key(k).info()/groups()/all()`、EventLoop 的 `event_loop().loops()/loop(n).tag_count(n).info()/all()`、FunctionPool 的 `fn_pool().fn_names()/fn_name(n).info()/all()`、Logger 的 `log_mgr().console()/file().loggers()/info()/status()` 与 `log_mgr().all()`），API 见 [reference.md](reference.md)。完整可运行示例见仓库 `examples/ExampleYomkServerInfo.py`。
+
+**运行输出**（实测：`PYTHONPATH=<框架 site-packages> python3 examples/ExampleYomkServerInfo.py`（stdin=/dev/null），YomkServerPy 2.6.2，节选）：
+
+```text
+[2026-12-04 16:22:18.909] [INFO ] [arm.demo] [429] 机械臂产线 x YomkServerInfo  示例：一次班次贯穿 6 个场景，覆盖全部服务自省 API
+[2026-12-04 16:22:18.910] [INFO ] [arm.demo] [430] 日志按 tag 分层：arm.demo=叙 事与结果 / arm.station=装配工位服务函数体（request 调用方线程同步执行）
+[2026-12-04 16:22:18.910] [INFO ] [arm.demo] [73] ========== 场景 1：开班点名与 工位上线（srv_info().services() / server().create() / server().url().request()）==========
+[2026-12-04 16:22:18.910] [INFO ] [arm.demo] [97] [srv_info().services()] status=0(Succeeded 成功), msg="ok"
+[2026-12-04 16:22:18.910] [INFO ] [arm.demo] [132] [srv_info().services()] - /YomkContext
+[2026-12-04 16:22:18.910] [INFO ] [arm.demo] [132] [srv_info().services()] - /YomkEventLoop
+[2026-12-04 16:22:18.910] [INFO ] [arm.demo] [132] [srv_info().services()] - /YomkFunctionPool
+[2026-12-04 16:22:18.910] [INFO ] [arm.demo] [132] [srv_info().services()] - /YomkLogger
+[2026-12-04 16:22:18.910] [INFO ] [arm.demo] [132] [srv_info().services()] - /YomkServerInfo
+[2026-12-04 16:22:18.910] [INFO ] [arm.demo] [181] [验证] 5 项即内置服务（/YomkContext /YomkEventLoop /YomkFunctionPool /YomkLogger /YomkServerInfo），自省服务 开箱即用无需注册
+[2026-12-04 16:22:18.910] [INFO ] [arm.demo] [123] 开始执行 装配工位上线：注册 /ArmStation
+[2026-12-04 16:22:18.910] [INFO ] [arm.station] [211] init: install /report (no meta), /quality_check [__main__.QualityCheckReq] + description
+[2026-12-04 16:22:18.910] [INFO ] [arm.demo] [125] [server().create() /ArmStation] ret=0(成功)
+[2026-12-04 16:22:18.910] [INFO ] [arm.demo] [125] 开始执行 复查在册服务清单
+[2026-12-04 16:22:18.910] [INFO ] [arm.demo] [97] [srv_info().services()] status=0(Succeeded 成功), msg="ok"
+[2026-12-04 16:22:18.910] [INFO ] [arm.demo] [132] [srv_info().services()] - /ArmStation
+[2026-12-04 16:22:18.910] [INFO ] [arm.demo] [181] [验证] 清单多一项 /ArmStation 且排最前：服务名按字典序排列，注册即时反映到下一次查询
+```
+
+## 示例6：日志
+
+六级别 `debug/info/warn/error/trace/fatal`（枚举 `LogOpts.eTrace=0 … eFatal=5`）；**tag 即控制台日志器名，首次使用惰性创建，缺省名 `main`**。
+
+```python
+
+server().init()
+
+# 控制台发射（六级别 × 变参；无 tag 归属缺省日志器 "main"；tag 版兼作日志器名，惰性创建）
+log().info("application started")
+log().tag("Security").warn("suspicious activity")
+log().tag("Security").trace("enter scan")     # trace/fatal 六级齐全
+log().error("failed to connect:", False)      # bool 输出 false
+
+# 输出行格式：[YYYY-MM-DD HH:MM:SS.mmm] [级别(定宽5)] [tag] [位置] 内容（位置默认仅行号）
+# [2026-11-07 10:00:00.000] [INFO ] [main] [42] application started
+
+# 级别门控两级主闸并联（AND）：无具名 = 全局主闸，具名 = 逐器门控（未命中 Failed 不惰性创建、不触碰主闸）；
+# 控制台与文件两套主闸/两套开关完全独立
+log_mgr().console().level(LogOpts.eDebug).disable()             # 控制台主闸关 DEBUG
+log_mgr().console("biz").level(LogOpts.eInfo).disable()         # 逐器：仅 biz 的 INFO 无输出
+log_mgr().console("biz").level(LogOpts.eInfo).enable()          # 恢复（info_on 回归 true）
+
+# 内省：单查/清单/全局主闸（info/all 条目报逐器门控层真值；条目 on 但无输出 → 查 status() 主闸层归因）
+resp = log_mgr().console("main").info()    # LoggerEntryInfo：logger_name/type/dir/logger_status
+resp = log_mgr().console().loggers()              # 控制台日志器名清单（字典序）
+resp = log_mgr().console().status()            # 全局主闸 LoggerStatus：trace_on…fatal_on 六开关 + proxy_on
+resp = log_mgr().file().status()               # 文件侧主闸（proxy_on 报文件代理态；与控制台独立）
+resp = log_mgr().all()                         # 全部日志器及逐器门控状态
+
+# 文件日志器生命周期：dir 须先于 file 累积；同名重复创建 Failed；remove 两表并清、不删磁盘 .log
+log_mgr().dir("/var/log/myapp").file("app").create()
+log().to_file("app").info("application started")     # 写具名文件日志器；未知名 Failed 不惰性创建
+log_mgr().file("app").flush()                         # 显式落盘 d/name.log
+log_mgr().file("app").remove()                        # 删除（console+file 两表一并清除，缓冲自动落盘）
+log_mgr().file("app").remove()                        # Failed（两表皆未命中）
+# 注：缺省 "main" 无特殊保护，删除后下次写控制台日志会惰性重建
+
+# 控制台代理：每条先过代理，收 LogOpts 包（level/content/logger_name/tag），False 消费不再输出、True 穿透；None 卸载
+def my_log_proxy(log: LogOpts) -> bool:
+    print(f"[{log.tag}] {log.content}")
+    return False
+
+log_mgr().console().proxy(my_log_proxy).apply()
+log_mgr().console().proxy(None).apply()      # 卸载；status()/all() 的 proxy_on 随之回到 False
+
+# 文件代理与控制台代理相互独立：False 该条不落盘、True 穿透默认落盘
+log_mgr().file().proxy(lambda log: log.level != LogOpts.eDebug).apply()   # 拦 DEBUG
+log_mgr().file().proxy(None).apply()
+
+# 位置前缀三开关（进程级，控制台与文件同时生效；默认关/开/关 = 仅行号；apply() 恒 Succeeded）
+log_mgr().location().show_file(True).show_func(True).apply()   # [main.py:42:<module>] 形态
+```
+
+完整可运行示例见仓库 `examples/ExampleYomkLogger.py`（六级别、两级开关、代理消费/放行、文件日志回读与删除后惰性重建）。
+
+**运行输出**（实测：`PYTHONPATH=<框架 site-packages> python3 examples/ExampleYomkLogger.py`（stdin=/dev/null），YomkServerPy 2.6.2，节选）：
+
+```text
+[2026-12-04 16:22:18.854] [INFO ] [arm.demo] [561] 机械臂产线 x YomkLogger 示例 ：一次班次贯穿 6 个场景，覆盖全部日志 API
+[2026-12-04 16:22:18.854] [INFO ] [arm.demo] [562] 日志按 tag 分层：arm.demo=叙 事与结果 / main=默认日志器 / arm.joint=关节模块（演示自定义 tag）/ blackbox、shiftlog=文件器
+[2026-12-04 16:22:18.854] [INFO ] [arm.demo] [78] ========== 场景 1：班前点检报 文分级（log().info/warn/error/debug（六级发射，演示常用四级）+ tag 形态）==========
+[2026-12-04 16:22:18.854] [DEBUG] [main] [220] 插补周期 4ms，指令缓冲占用 12%
+[2026-12-04 16:22:18.854] [INFO ] [main] [222] 班前点检通过：产线就绪，工单 W-1024 下发
+[2026-12-04 16:22:18.854] [WARN ] [main] [224] 减速器油温 68℃，接近 70℃ 预警线
+[2026-12-04 16:22:18.854] [ERROR] [main] [226] j2 轴伺服过流，已触发保护区急停
+[2026-12-04 16:22:18.854] [INFO ] [arm.demo] [159] [验证] 四条日志级别字段各异、[行号] 即调用处：被演示的日志行夹在开始行与结果行之间，归属一目了然
+[2026-12-04 16:22:18.854] [INFO ] [arm.joint] [231] j1 轴到位，定位偏差 0.02mm
+[2026-12-04 16:22:18.854] [DEBUG] [arm.joint] [233] j1 轴电流 3.2A，力矩 12Nm
+```
+
+---
+
+## 示例7：创建扩展库（yomk 命名空间并入形态）
+
+扩展为 yomk 命名空间并入形态：独立仓库源树只写 `src/yomk/<域>/`（运行时服务 + 可选 builder）、`src/yomk/msgs/<域>/`（消息类型）与 `src/yomk/url/<域>/`（URL 常量池，并入框架 `yomk.url` 常量池）三个叶子目录，通过扩展自带 pyproject.toml 打包面 + build_whl.py 构建 whl 并装入 YomkServerPy 所在环境（pip 合并安装，PEP 420 命名空间与框架子包平级合并，不动框架文件），安装后任意终端可 `from yomk.<域> import ExtensionService`。占位符替换：域名 `extension` → 用户指定名（snake_case；域目录、import、服务类 `ExtensionService`、消息类 `ExtEchoReq`/`ExtEchoRsp` 同步替换）。纪律：**不得创建或覆盖** `yomk/__init__.py`、`yomk/msgs/__init__.py` 或 `yomk/url/__init__.py`；扩展服务由使用方**显式注册**（框架不做隐式发现）；调用方**推荐优先**使用统一请求接口 `server().url(EXTENSION_ECHO).msg(ExtEchoReq("hello ext")).request()`（builder 为模块自有 API 的可选件）。内省描述（五章节 `*_DESC`）为推荐惯例而非强制，模板作为示例填写。
+
+### 目录结构（模板实名）
+
+```text
 ExtensionName/
-├── ExtensionName/
-│   ├── __init__.py          // 包入口（re-export 扩展版本号与服务类）
-│   ├── version.py           // 扩展版本号 EXTENSION_VERSION（单一来源）
-│   └── xxx_service.py       // 服务实现
+├── src/yomk/
+│   ├── msgs/extension/      # 消息子包（并入框架 yomk.msgs 包）
+│   │   ├── __init__.py              #   re-export 扩展消息类
+│   │   ├── ExtensionMsg.py          #   消息类型定义
+│   │   └── py.typed
+│   ├── extension/           # 运行时域子包（并入框架 yomk 命名空间段）
+│   │   ├── __init__.py              #   __version__ + re-export 服务类与 builder
+│   │   ├── __init__.pyi             #   类型桩
+│   │   ├── builder.py               #   extension 域 builder（可选件：无参 version() + 带参 echo(req)）
+│   │   ├── builder.pyi              #   类型桩
+│   │   ├── ExtensionService.py      #   服务（YomkService 子类，/echo 与 /version 端点）
+│   │   └── py.typed
+│   └── url/extension/       # URL 常量池子包（并入框架 yomk.url 常量池，与 yomk/url/ctx 同构）
+│       ├── __init__.py              #   EXTENSION_ECHO / EXTENSION_VERSION 端点常量 + 对应 *_DESC 内省描述
+│       ├── __init__.pyi             #   类型桩
+│       └── py.typed
 ├── test/
-│   └── test_xxx.py          // 测试程序（就地运行，不随扩展安装）
-├── install.sh               // 扩展安装脚本（交互式）
+│   └── test_extension.py   # 测试程序（就地运行，不随扩展安装）
+├── pyproject.toml                  # 扩展打包面（whl 只含三棵叶子树，版本唯一来源 [project] version）
+├── build_whl.py                    # 构建 + 安装脚本（守卫 + 产物校验 + pip 安装 + import 冒烟）
 └── README.md
 ```
 
-### ExtensionName/__init__.py
+### src/yomk/msgs/extension/__init__.py
 ```python
-"""TemplateExtension 扩展包"""
+# 第三方扩展 yomk.msgs.extension：消息类型子包（并入框架 yomk.msgs 包）
+# 独立仓库只写 yomk/msgs/extension/ 目录，安装到框架 site-packages 后与
+# yomk/msgs/server、yomk/msgs/ctx 等框架子包平级共存（框架 yomk/msgs 层有
+# __init__.py——标准工具层顶层导出；扩展仓库不得创建或覆盖 yomk/__init__.py
+# 与 yomk/msgs/__init__.py）
+from .ExtensionMsg import ExtEchoReq, ExtEchoRsp
 
-from .version import EXTENSION_VERSION
-from .extension_service import ExtensionService
+__all__ = ["ExtEchoReq", "ExtEchoRsp"]
 ```
 
-### ExtensionName/version.py
+### src/yomk/msgs/extension/ExtensionMsg.py
 ```python
-"""TemplateExtension 版本定义"""
+# 扩展消息类型定义（标准形态：继承 YomkMsg 免费得 TYPE_NAME——运行期类型名
+# 自动生成、随类重命名跟随，禁止手写；unpack 精确比对 / install_func 声明
+# / 错误文案统一消费它，无需任何手写报文名）
 
-# 扩展版本号（单一来源：本文件）
-EXTENSION_VERSION = "0.0.1"
+from yomk.msgs import YomkMsg
+
+
+class ExtEchoReq(YomkMsg):
+    """Echo request message: text is echoed back verbatim.
+
+    回显请求包：text 为调用方待回显文本（发送侧任意载荷可直传，
+    端点体内 unpack 自守卫）。同型回显只是示例逻辑，类型本身按真实业务替换。
+    """
+
+    def __init__(self, text):
+        self.text = text
+
+    def __repr__(self):
+        return f"ExtEchoReq(text={self.text!r})"
+
+
+class ExtEchoRsp(YomkMsg):
+    """Echo response message: strong-typed payload carried at Response.data.
+
+    回显应答包：作为 Response.data 承载强类型回包（强类型回包形态）。
+    """
+
+    def __init__(self, text):
+        self.text = text
+
+    def __repr__(self):
+        return f"ExtEchoRsp(text={self.text!r})"
 ```
 
-### ExtensionName/xxx_service.py
+### src/yomk/extension/__init__.py
 ```python
-import YomkApi
-from .version import EXTENSION_VERSION
+# 第三方扩展 yomk.extension：运行时域子包（PEP 420 命名空间并入框架 yomk）
+# 与框架 yomk/server、yomk/ctx 等域平级；扩展仓库不得创建 yomk/__init__.py
+# 版本常量须先于子模块导入（ExtensionService.version 延迟引用本模块 __version__）
+__version__ = "0.0.1"
+
+from .ExtensionService import ExtensionService
+from .builder import ExtensionBuilder, extension
+
+__all__ = [
+    "__version__",
+    "extension", "ExtensionBuilder",
+    "ExtensionService",
+]
+```
+
+### src/yomk/extension/builder.py
+```python
+# extension 域 builder（与框架各域 builder.py 同构）。
+# 扩展 API 形态纪律：
+#   1. builder 是模块自己的 API——只封装本模块自有接口，不重复框架通用请求链路；
+#   2. builder 为可选件，可以不写；不提供时须在本域 __init__ 或 url 常量池注释中
+#      写明统一请求调用形态，并说明各 URL 常量的功能作用，保证使用方无 builder
+#      也有文档可循；
+#   3. 推荐优先使用框架封装好的统一请求接口（屏蔽 URL 之下的路由细节）：
+#        server().url(EXTENSION_ECHO).msg(ExtEchoReq("hello ext")).request()
+#      builder 终结仅作模块自有便捷入口。
+# 模板接口最小化：无参 version() + 带参 echo(req)（带参终结为真实业务主要形态）；
+# 新增业务终结方法时按同风格在本文件追加（内部仍走 _facade.api_request）
+from yomk.server import _facade
+from yomk.url.extension import EXTENSION_ECHO, EXTENSION_VERSION
 
 
-class ExtensionService(YomkApi.YomkService):
+class ExtensionBuilder:
+    def version(self):
+        # 扩展版本查询终结（对齐 C++ ExtensionApi.h version()），返回 Response
+        return _facade.api_request(EXTENSION_VERSION, None)
+
+    def echo(self, req):
+        # 带参终结（对齐 C++ ExtensionApi.h echo(const ExtEchoReq&)）：
+        # 请求包直传（发送侧载荷任意，是否强类型由端点自守卫），返回 Response
+        return _facade.api_request(EXTENSION_ECHO, req)
+
+
+def extension():
+    # extension 域链式入口
+    return ExtensionBuilder()
+```
+
+### src/yomk/extension/builder.pyi
+```python
+from yomk.msgs.extension import ExtEchoReq
+from yomk.msgs.server import Response
+
+
+class ExtensionBuilder:
+    def version(self) -> Response: ...
+
+    def echo(self, req: ExtEchoReq) -> Response: ...
+
+
+def extension() -> ExtensionBuilder: ...
+```
+
+### src/yomk/extension/ExtensionService.py
+```python
+# 扩展运行时服务（第三方运行时扩展示例）
+# 纪律：第三方服务不做隐式发现——使用方须显式 server().srv(ExtensionService).create()
+# 注册（见 test/test_extension.py）；框架只拉起 5 个内置服务。
+# 调用方推荐优先使用框架封装好的统一请求接口访问本服务：
+#   server().url(EXTENSION_ECHO).msg(ExtEchoReq("hello ext")).request()
+from yomk.msgs import String
+from yomk.msgs.server import ResStatus, Response
+from yomk.msgs.YomkMsg import unpack
+from yomk.msgs.extension import ExtEchoReq, ExtEchoRsp
+from yomk.url.extension import EXTENSION_ECHO_DESC, EXTENSION_VERSION_DESC
+from yomk.log import log
+from yomk.server import YomkService
+
+
+class ExtensionService(YomkService):
     def __init__(self, server):
         super().__init__(server)
         self.set_name("/ExtensionService")
 
     def init(self):
-        self.install_func("/version", self.version)
-        YomkApi.console_log_info_tag("ExtensionService::init",
-                                     "install func [ /version ] to ", self.get_name())
+        # 第三参传 msg.TYPE_NAME（禁止手写字面量，与框架服务同规）；
+        # 第四参内省描述为推荐惯例而非强制，常量与 URL 同置 yomk.url.extension 常量池
+        self.install_func("/echo", self.echo, ExtEchoReq.TYPE_NAME, EXTENSION_ECHO_DESC)
+        self.install_func("/version", self.version, "", EXTENSION_VERSION_DESC)
+        log().tag("ExtensionService::init").info(
+            "install func [ /echo /version ] to ", self.get_name())
         return 0
 
-    def version(self, pkg):
-        # 版本号：EXTENSION_VERSION 常量（定义于 version.py）
-        return YomkApi.YomkResponse(YomkApi.ResStatus.eOk, "ok", f"TemplateExtension v{EXTENSION_VERSION}")
+    def echo(self, msg):
+        # 端点体内 unpack 判真取消息、判假取 r.error（责任在端点作者，框架不做分发校验）；
+        # 失败文案已由 unpack 生成——期望/实际双侧均为 TYPE_NAME，零手写报文名；
+        # 返回框架 Response，强类型回包以 ExtEchoRsp 承载在 data 位（req/rsp 分型惯例形态）
+        r = unpack(msg, ExtEchoReq)
+        if not r:
+            return Response(ResStatus.Failed, r.error)
+        return Response(ResStatus.Succeeded, "echo", ExtEchoRsp(r.msg.text))
+
+    def version(self, msg):
+        # 版本查询终结（对齐 C++ ExtensionService::version）：版本号单一来源为
+        # yomk.extension.__init__.__version__，调用期延迟导入避开循环 import；
+        # 回包用标准消息 String 承载（无包只读查询 + 标准消息回包形态）
+        from yomk.extension import __version__
+        return Response(ResStatus.Succeeded, "ok", String(f"extension v{__version__}"))
 ```
 
-### test/test_xxx.py
+### src/yomk/url/extension/__init__.py
+```python
+# /ExtensionService/* 第三方扩展 URL 常量与内省描述（与框架 src/yomk/url/<域>/ 同构）。
+# yomk.url 为纯命名空间层（无 __init__）：扩展自带 yomk/url/extension/
+# 叶子子包即可并入框架常量池，与 yomk/url/ctx 等平级共存。
+#
+# 使用方式（推荐优先）：统一请求接口（server 域链式形态，屏蔽 URL 之下的路由细节）
+#   server().url(EXTENSION_ECHO).msg(ExtEchoReq("hello ext")).request()
+# 扩展域 builder（extension().version() 等）为可选件，只封装模块自有接口。
+# 内省描述（*_DESC 五章节格式）为推荐惯例而非强制（见 docs/YomkServer.md「内省描述惯例」），
+# 本模板作为示例填写——第三方扩展可自行取舍。
+__all__ = [
+    "EXTENSION_ECHO",
+    "EXTENSION_VERSION",
+    "EXTENSION_ECHO_DESC",
+    "EXTENSION_VERSION_DESC",
+]
+
+EXTENSION_ECHO = "/ExtensionService/echo"
+EXTENSION_VERSION = "/ExtensionService/version"
+
+EXTENSION_ECHO_DESC = """
+# Overview
+回显端点：接收 ExtEchoReq 请求包，将其 text 原样回填进 ExtEchoRsp 返回，演示扩展端点的标准声明/守卫/强类型回包形态（req/rsp 分型惯例形态，类型按真实业务替换）。
+
+# Inputs
+ExtEchoReq 包：text 为调用方待回显文本（发送侧任意对象可直传，端点体内 unpack 自守卫）。
+
+# Outputs
+data 为 ExtEchoRsp 包（text 为请求 text 原样），msg "echo"；msg 非 ExtEchoReq 时 data 无负载，msg 为 unpack 生成的期望/实际类型文案。
+
+# Behavior
+同步纯读无副作用，请求载荷不落任何存储；幂等，任意次调用结果一致。
+
+# Notes
+msg 非 ExtEchoReq → Failed（unpack 判假，返回 Failed + r.error 文案，零手写报文名）；text 本身不校验内容（任意对象透传）。
+"""
+EXTENSION_VERSION_DESC = """
+# Overview
+版本查询端点：返回扩展自身版本号，演示最小端点形态（无请求包、延迟导入）。
+
+# Inputs
+无（不带请求包）。
+
+# Outputs
+data 为 String 包（"extension v<版本>"，版本号单一来源为 yomk.extension.__version__），msg "ok"。
+
+# Behavior
+同步纯读，幂等；调用期延迟导入 yomk.extension 避开循环 import（本模块由 yomk.extension 导入）。
+
+# Notes
+无附加约束——请求包不校验，任何载荷均可调用；版本号以安装时 yomk/extension/__init__.py 的 __version__ 为准。
+"""
+```
+
+### src/yomk/url/extension/__init__.pyi
+```python
+__all__: list[str]
+
+
+EXTENSION_ECHO: str
+EXTENSION_VERSION: str
+
+EXTENSION_ECHO_DESC: str
+EXTENSION_VERSION_DESC: str
+```
+
+### test/test_extension.py
 ```python
 #!/usr/bin/env python3
-"""TestTemplateExtension —— 扩展功能测试程序（就地运行，不随扩展安装）"""
+# -*- coding: utf-8 -*-
+"""
+test_extension.py —— 第三方扩展示例的运行级验证（六用例）
+
+流程：框架 init（内置 5 服务）→ 显式注册扩展运行时服务
+（server().srv(ExtensionService).create()，无隐式发现）→
+1. 裸 URL 同步无包请求 version（标准消息 String 回包）
+2. extension().version() 链式域入口等价性
+3. extension().echo(ExtEchoReq("hello")) 链式带参终结正常路径
+4. extension().echo(ExtEchoReq("世界")) 中文往返
+5. 裸 URL 异步 async_cb(cb).msg(...).request()（回调内判 PASS）
+6. 失败路径：错型 String / 裸值直传 → Failed + unpack 生成文案
+退出码 0 = 通过。
+"""
 
 import sys
+import time
 
-from TemplateExtension import ExtensionService
-import YomkApi
-
-g_pass = 0
-g_fail = 0
+from yomk.server import __version__, server
+from yomk.msgs import String
+from yomk.msgs.server import ResStatus
+from yomk.msgs.extension import ExtEchoReq, ExtEchoRsp
+from yomk.extension import ExtensionService, extension, __version__ as extension_version
+from yomk.url.extension import EXTENSION_ECHO, EXTENSION_VERSION   # URL 常量池（并入框架 yomk.url 命名空间段）
+from yomk.log import log
 
 
 def main():
-    global g_pass, g_fail
+    server().async_thread(1).init()
+    try:
+        log().tag("test_extension").info(f"version: framework={__version__} extension={extension_version}")
+        # 第三方运行时服务：显式注册（框架不做隐式发现）
+        ret = server().srv(ExtensionService).create()
+        assert ret == 0, f"srv(ExtensionService).create() == {ret}"
 
-    YomkApi.init()
+        # 用例 1：裸 URL 无包同步请求（标准消息 String 回包形态）
+        resp = server().url(EXTENSION_VERSION).request()
+        assert resp.status == ResStatus.Succeeded, (resp.status, resp.msg)
+        assert isinstance(resp.data, String) \
+            and resp.data.value == f"extension v{extension_version}", resp.data
 
-    # 注册 ExtensionService（扩展服务需先注册才能使用）
-    YomkApi.new_service(ExtensionService, "/ExtensionService")
+        # 用例 2：链式域入口等价性（对齐 C++ yomk::ext().version()）
+        ver = extension().version()
+        assert ver.status == ResStatus.Succeeded, (ver.status, ver.msg)
+        assert ver.data.value == f"extension v{extension_version}", ver
+        log().tag("test_extension").info("extension version OK:", ver.data.value)
 
-    # 测试版本查询
-    resp = YomkApi.request("/ExtensionService/version", None)
-    if resp.status == YomkApi.ResStatus.eOk:
-        print(f"[PASS] version: {resp.data}")
-        g_pass += 1
-    else:
-        print(f"[FAIL] version request failed: {resp.msg}")
-        g_fail += 1
+        # 用例 3：链式带参终结正常路径（带包请求 + 自定义类型回包）
+        echo = extension().echo(ExtEchoReq("hello"))
+        assert echo.status == ResStatus.Succeeded, (echo.status, echo.msg)
+        assert isinstance(echo.data, ExtEchoRsp) and echo.data.text == "hello", echo.data
 
-    print("\n========== Test Summary ==========")
-    print(f"PASS: {g_pass}")
-    print(f"FAIL: {g_fail}")
+        # 用例 4：中文往返（编解码无编码假设）
+        cn = extension().echo(ExtEchoReq("世界"))
+        assert cn.status == ResStatus.Succeeded and cn.data.text == "世界", cn.data
+        log().tag("test_extension").info("extension echo OK:", echo.data.text, cn.data.text)
 
-    sys.exit(1 if g_fail > 0 else 0)
+        # 用例 5：异步请求要素（客户端侧演示，回调内判 PASS）
+        done = []
+
+        def on_async(resp):
+            done.append(resp)
+
+        server().url(EXTENSION_ECHO).async_cb(on_async).msg(ExtEchoReq("async")).request()
+        deadline = time.time() + 5
+        while not done and time.time() < deadline:
+            time.sleep(0.01)
+        assert done, "async echo callback not invoked within 5s"
+        aresp = done[0]
+        assert aresp.status == ResStatus.Succeeded \
+            and aresp.data.text == "async", aresp
+        log().tag("test_extension").info("extension async OK:", aresp.data.text)
+
+        # 用例 6a：错型请求（标准消息 String 直发 echo）→ Failed + TYPE_NAME 双侧文案
+        bad = server().url(EXTENSION_ECHO).msg(String("wrong type")).request()
+        assert bad.status == ResStatus.Failed, (bad.status, bad.msg)
+        assert bad.msg == ("msg is not yomk.msgs.extension.ExtEchoReq, "
+                           "got 'yomk.msgs.String'"), bad.msg
+
+        # 用例 6b：裸值直传（发送侧载荷放行）→ 端点判假返回 Failed + 宿主类名文案
+        bad_raw = server().url(EXTENSION_ECHO).msg("wrong type").request()
+        assert bad_raw.status == ResStatus.Failed, (bad_raw.status, bad_raw.msg)
+        assert bad_raw.msg == ("msg is not yomk.msgs.extension.ExtEchoReq, "
+                               "got 'str'"), bad_raw.msg
+
+        log().tag("test_extension").info("all 6 cases PASS")
+        return 0
+    finally:
+        server().shutdown()
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
 ```
 
-### install.sh
-```bash
-#!/bin/bash
-# 扩展安装脚本（交互式）
-# 用法: bash install.sh
-# 交互询问 YomkServerPy 安装路径（前置路径），默认取环境变量 YOMK_PREFIX_PATH，可修改
-# 将扩展包安装到框架 site-packages（与框架安装到一起），安装后任意终端可 import TemplateExtension
+### pyproject.toml
+```toml
+# YomkServerPy 第三方扩展打包面（模板实名: YomkServerPyExtension / extension 域）
+# 扩展为 yomk 命名空间并入形态: whl 只含扩展自身三棵叶子树
+# （yomk/extension/、yomk/msgs/extension/、yomk/url/extension/），pip 安装后
+# 与框架子包平级合并（PEP 420 命名空间，不动框架文件）；卸载 pip uninstall 即可
+# 版本唯一来源: 本文件 [project] version（须与 src/yomk/extension/__init__.py
+# 的 __version__ 常量一致，build_whl.py 校验断言）
+# 下游生成扩展时替换: name（项目名）、version、description、域名目录
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-EXTENSION_NAME="TemplateExtension"
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
 
-# 路径规范化：展开 ~ 、相对路径补全
-_normalize_path() {
-    local p="$1"
-    p="${p/#\~/$HOME}"
-    if [[ -n "${p}" && "${p}" != /* ]]; then
-        p="$(pwd)/${p}"
-    fi
-    echo "${p}"
-}
+[project]
+name = "YomkServerPyExtension"
+version = "0.0.1"
+description = "YomkServerPy 第三方扩展示例（extension 域: 运行时服务 + 消息 + URL 常量池）"
+readme = "README.md"
+requires-python = ">=3.10"
 
-if [ -z "${YOMK_PREFIX_PATH}" ]; then
-    echo "警告: 未检测到环境变量 YOMK_PREFIX_PATH，可能未通过 build_ubuntu.sh 安装 YomkServerPy，请手动输入安装路径"
-fi
+# 只打包扩展自身叶子树（include 白名单），绝不带上框架命名空间段的三层
+# __init__.py（构建前 build_whl.py 另有源树守卫双保险）
+[tool.setuptools]
+package-dir = {"" = "src"}
 
-# 交互询问 YomkServerPy 安装路径（前置路径），默认取环境变量 YOMK_PREFIX_PATH
-read -r -p "请输入 YomkServerPy 安装路径 [默认: ${YOMK_PREFIX_PATH:-无}]: " _INPUT_PREFIX
-YOMK_SERVER_PATH="$(_normalize_path "${_INPUT_PREFIX:-${YOMK_PREFIX_PATH}}")"
-unset _INPUT_PREFIX
-if [ -z "${YOMK_SERVER_PATH}" ]; then
-    echo "错误: 未指定 YomkServerPy 安装路径"
-    exit 1
-fi
-echo "-- YomkServerPy 安装路径: ${YOMK_SERVER_PATH}"
+[tool.setuptools.packages.find]
+where = ["src"]
+include = [
+    "yomk.extension",
+    "yomk.extension.*",
+    "yomk.msgs.extension",
+    "yomk.msgs.extension.*",
+    "yomk.url.extension",
+    "yomk.url.extension.*",
+]
+namespaces = true
 
-# 探测 site-packages 目录（lib/pythonX.Y/site-packages）
-SITE_PACKAGES="$(ls -d "${YOMK_SERVER_PATH}"/lib/python*/site-packages 2>/dev/null | head -n 1)"
-if [ -z "${SITE_PACKAGES}" ]; then
-    echo "错误: 未找到 site-packages 目录: ${YOMK_SERVER_PATH}/lib/pythonX.Y/site-packages"
-    exit 1
-fi
+[tool.setuptools.package-data]
+"*" = ["*.pyi", "py.typed"]
+```
 
-# 校验框架模块（扩展 YomkServerPy*.so/.pyd + 门面 YomkApi.py）
-shopt -s nullglob
-_EXT_FILES=("${SITE_PACKAGES}"/YomkServerPy*.so "${SITE_PACKAGES}"/YomkServerPy*.pyd)
-shopt -u nullglob
-if [ ${#_EXT_FILES[@]} -eq 0 ] || [ ! -f "${SITE_PACKAGES}/YomkApi.py" ]; then
-    echo "错误: site-packages 中未找到 YomkServerPy 扩展模块或 YomkApi.py: ${SITE_PACKAGES}"
-    unset _EXT_FILES
-    exit 1
-fi
-unset _EXT_FILES
-echo "-- 框架模块校验通过: ${SITE_PACKAGES}"
+### build_whl.py
+```python
+#!/usr/bin/env python3
+"""第三方扩展 whl 打包安装脚本（模板实名: YomkServerPyExtension / extension 域）。
 
-# 安装目录不可写时（如 /opt/yomk）使用 sudo 执行安装
-SUDO=""
-if [ ! -w "${SITE_PACKAGES}" ]; then
-    SUDO="sudo"
-fi
+用法:
+  python3 build_whl.py              构建 + 安装到当前环境（框架所在 site-packages）+ import 冒烟
+  python3 build_whl.py --target DIR 构建 + 安装到指定目录（直装布局，DIR 须已含框架）+ import 冒烟
+说明:
+  - 扩展为 yomk 命名空间并入形态: whl 只含扩展自身三棵叶子树
+    （yomk/extension/、yomk/msgs/extension/、yomk/url/extension/），pip 安装后
+    与框架子包平级合并（不动框架文件）；卸载 pip uninstall YomkServerPyExtension 即可
+  - 版本唯一来源: 本目录 pyproject.toml [project] version（与
+    src/yomk/extension/__init__.py 的 __version__ 常量一致，校验断言）
+  - 命名空间守卫: 构建前检查扩展源树不得含 yomk/__init__.py、yomk/msgs/__init__.py、
+    yomk/url/__init__.py（会遮蔽框架其它子包，PEP 420 合并被破坏）
+功能:
+  1. 框架就位探测（缺省模式要求当前环境 yomk.server 可达；--target 模式要求
+     DIR 下已有框架 yomk/——扩展与框架同面合并安装）
+  2. 依赖检查（python -m build 缺失时交互询问自动安装）+ 版本解析
+  3. 命名空间守卫 -> 构建 -> 产物校验（三棵叶子树在 whl、三层 __init__.py 不在、
+     扩展 __init__.py 版本与 pyproject 一致）
+  4. pip 安装（环境模式）/ whl 落盘合并（--target 直装，pip --target 无法合并
+     已存在 yomk/ 面），装前清理扩展旧叶子 + 三域 import 冒烟
+跨平台: 原 install.sh 时代结束，Windows 直接 python build_whl.py
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
 
-# 安装扩展包（幂等覆盖旧版本）
-if [ -d "${SITE_PACKAGES}/${EXTENSION_NAME}" ]; then
-    echo "-- 移除旧版本: ${SITE_PACKAGES}/${EXTENSION_NAME}"
-    ${SUDO} rm -rf "${SITE_PACKAGES}/${EXTENSION_NAME}"
-fi
-${SUDO} cp -r "${SCRIPT_DIR}/${EXTENSION_NAME}" "${SITE_PACKAGES}/"
+REPO_DIR = Path(__file__).resolve().parent
+DIST_DIR = REPO_DIR / "dist"
+SRC_DIR = REPO_DIR / "src"
 
-# 安装后验证：新终端等价环境（仅 PYTHONPATH 指向 site-packages）下导入扩展
-if PYTHONPATH="${SITE_PACKAGES}" python3 -c "import ${EXTENSION_NAME}; print('扩展版本:', ${EXTENSION_NAME}.EXTENSION_VERSION)" 2>/dev/null; then
-    echo "-- 扩展导入验证通过"
-else
-    echo "错误: 扩展安装后无法导入，错误详情:"
-    PYTHONPATH="${SITE_PACKAGES}" python3 -c "import ${EXTENSION_NAME}"
-    exit 1
-fi
+# 与框架 build_whl.py 同源: pyproject.toml [project] version 解析
+PYPROJECT_VERSION_RE = re.compile(
+    r'^version = "(\d+\.\d+\.\d+)"$', re.MULTILINE)
 
-echo "安装完成，扩展已装入框架 site-packages，新开任意终端即可 import ${EXTENSION_NAME}"
-echo "可运行验证: python3 ${SCRIPT_DIR}/test/test_template_extension.py"
+# 扩展叶子树（模板实名 extension 域；下游替换域名时三棵同步替换）
+TREES = ("yomk/extension", "yomk/msgs/extension", "yomk/url/extension")
+# 命名空间守卫: 框架命名空间段三层 __init__.py（扩展源树绝不允许出现）
+NAMESPACE_GUARDS = (
+    SRC_DIR / "yomk" / "__init__.py",
+    SRC_DIR / "yomk" / "msgs" / "__init__.py",
+    SRC_DIR / "yomk" / "url" / "__init__.py",
+)
+
+# 三域 import 冒烟（环境模式: 框架 + 扩展版本双断言）
+SMOKE_ENV = """\
+import sys
+import yomk.server, yomk.msgs.server
+import yomk.extension, yomk.msgs.extension, yomk.url.extension
+expect = sys.argv[1]
+actual = yomk.extension.__version__
+assert actual == expect, f"扩展版本不符: 实际 {actual}，预期 {expect}"
+print(f"扩展安装冒烟通过: YomkServerPyExtension {actual}（三域 import 正常，框架 {yomk.server.__version__}）")
+"""
+
+# --target 直装布局冒烟: PYTHONPATH 隔离 + 加载源断言（三棵叶子树全部命中 DIR）
+SMOKE_TARGET = """\
+import sys
+import yomk.server, yomk.msgs.server
+import yomk.extension, yomk.msgs.extension, yomk.url.extension
+expect, target = sys.argv[1], sys.argv[2]
+origin = str(yomk.extension.__file__)
+assert origin.startswith(target), f"扩展加载源未命中安装目录: {origin}"
+actual = yomk.extension.__version__
+assert actual == expect, f"扩展版本不符: 实际 {actual}，预期 {expect}"
+print(f"扩展安装冒烟通过: YomkServerPyExtension {actual}（三域 import 正常）")
+print(f"加载源: {origin}")
+"""
+
+
+def setup_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def fail(msg: str) -> None:
+    print(f"错误: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        prog="build_whl.py",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=__doc__,
+    )
+    parser.add_argument(
+        "--target", "-t", metavar="DIR", default="",
+        help="安装到指定目录（直装布局，DIR 须已含框架 yomk/；缺省安装到当前环境）",
+    )
+    return parser.parse_args()
+
+
+def ensure_framework(target: str) -> None:
+    """框架就位探测: 缺省模式查当前环境，--target 模式查 DIR/yomk/server/__init__.py。"""
+    if target:
+        if not (Path(target) / "yomk" / "server" / "__init__.py").is_file():
+            fail(
+                f"--target 指向的目录未包含框架 yomk/（{target}/yomk/server/__init__.py 缺失），"
+                "请先用框架仓库 build_whl.py --target 安装框架到同一目录"
+            )
+        print(f"-- 框架就位（直装布局）: {target}/yomk")
+    else:
+        probe = subprocess.run(
+            [sys.executable, "-c", "import yomk.server"], capture_output=True
+        )
+        if probe.returncode != 0:
+            fail(
+                "当前环境未安装 YomkServerPy（扩展与框架同面合并安装，请先装框架）:\n"
+                "  在框架源码仓库根执行 python build_whl.py 一键构建安装，\n"
+                "  或 python -m pip install <yomkserverpy whl 路径>"
+            )
+        version_out = subprocess.run(
+            [sys.executable, "-c",
+                "import yomk.server; print(yomk.server.__version__)"],
+            capture_output=True, text=True, check=True,
+        )
+        print(f"-- 框架就位（当前环境）: YomkServerPy {version_out.stdout.strip()}")
+
+
+def ensure_build_dep() -> None:
+    probe = subprocess.run(
+        [sys.executable, "-m", "build", "--version"], capture_output=True
+    )
+    if probe.returncode == 0:
+        print("-- 依赖检查通过: python3 -m build 可用")
+        return
+    print("-- 检测到缺失依赖: python3 -m build (pip 包 build)")
+    if not sys.stdin.isatty():
+        fail("非交互环境无法自动安装，请手动执行:\n   python3 -m pip install build")
+    answer = input("   是否自动安装？[Y/n]，默认: Y ").strip().lower()
+    if answer.startswith("n"):
+        fail("已取消自动安装，请手动执行: python3 -m pip install build")
+    try:
+        subprocess.run([sys.executable, "-m", "pip",
+                       "install", "build"], check=True)
+    except subprocess.CalledProcessError:
+        fail("依赖 build 安装失败")
+    recheck = subprocess.run(
+        [sys.executable, "-m", "build", "--version"], capture_output=True
+    )
+    if recheck.returncode != 0:
+        fail("依赖 build 安装后仍不可用")
+    print("-- 依赖安装完成")
+
+
+def namespace_guard() -> None:
+    """扩展源树不得含框架命名空间段三层 __init__.py（遮蔽框架其它子包）。"""
+    leaked = [str(p.relative_to(REPO_DIR))
+              for p in NAMESPACE_GUARDS if p.is_file()]
+    if leaked:
+        fail(
+            f"扩展源树含框架命名空间段 __init__.py: {leaked}，违反 PEP 420 命名空间纪律，"
+            "禁止打包（会遮蔽框架其它子包）"
+        )
+    print("-- 命名空间守卫通过: 扩展源树无 yomk/msgs/url 三层 __init__.py")
+
+
+def project_version() -> str:
+    text = (REPO_DIR / "pyproject.toml").read_text(encoding="utf-8")
+    match = PYPROJECT_VERSION_RE.search(text)
+    if match is None:
+        fail("无法从 pyproject.toml 解析 [project] version——版本唯一来源缺失")
+    return match.group(1)
+
+
+def build_wheel() -> Path:
+    print("-- 开始构建扩展 whl...")
+    shutil.rmtree(REPO_DIR / "build_whl", ignore_errors=True)
+    try:
+        subprocess.run(
+            [sys.executable, "-m", "build", "--wheel",
+                "--outdir", str(DIST_DIR), "."],
+            cwd=str(REPO_DIR),
+            check=True,
+        )
+    except subprocess.CalledProcessError:
+        fail("扩展 whl 构建失败")
+    candidates = sorted(DIST_DIR.glob(
+        "yomkserverpyextension-*-py3-none-any.whl"))
+    if not candidates:
+        actual = " ".join(p.name for p in sorted(DIST_DIR.glob("*")))
+        fail(
+            f"未找到预期产物 yomkserverpyextension-*-py3-none-any.whl（实际产物: {actual}）")
+    return candidates[-1]
+
+
+def verify_wheel(whl_path: Path, version: str) -> None:
+    """产物校验: 三棵叶子树在 whl + 三层 __init__.py 不在 + 版本与 __init__.py 常量一致。"""
+    with zipfile.ZipFile(whl_path) as archive:
+        names = archive.namelist()
+        for tree in TREES:
+            assert any(n.startswith(f"{tree}/")
+                       for n in names), f"whl 缺失叶子树 {tree}/"
+        leaked = [n for n in names if n in (
+            "yomk/__init__.py", "yomk/msgs/__init__.py", "yomk/url/__init__.py")]
+        assert not leaked, f"whl 混入框架命名空间段 __init__.py: {leaked}"
+        init_content = archive.read(
+            "yomk/extension/__init__.py").decode("utf-8")
+        assert f'__version__ = "{version}"' in init_content, (
+            f"pyproject version ({version}) 与 src/yomk/extension/__init__.py __version__ 不一致"
+        )
+    print("wheel 内容校验通过: 三棵叶子树就位、无命名空间段 __init__.py 混入、版本一致")
+
+
+def pip_install(whl_path: Path, target: str) -> None:
+    cmd = [sys.executable, "-m", "pip", "install"]
+    if target:
+        cmd += ["--target", target]
+    cmd.append(str(whl_path))
+    try:
+        subprocess.run(cmd, check=True)
+    except subprocess.CalledProcessError:
+        fail("pip 安装失败")
+
+
+def install_target(whl_path: Path, target: str) -> None:
+    """--target 直装: whl 解压落盘合并进 DIR（同名文件覆盖、框架文件不动）。
+
+    不用 pip --target: 该模式下 pip 以顶层目录为粒度跳过已存在目录——
+    框架装入后 yomk/ 已占位，扩展文件会被整目录跳过（WARNING already exists），
+    无法与框架命名空间面合并。zipfile 落盘等效 install.sh 时代的合并复制，
+    dist-info 一并落盘留作安装记录。
+    """
+    with zipfile.ZipFile(whl_path) as archive:
+        archive.extractall(target)
+
+
+def run_smoke(version: str, target: str) -> None:
+    if target:
+        env = os.environ.copy()
+        env["PYTHONPATH"] = target
+        subprocess.run(
+            [sys.executable, "-c", SMOKE_TARGET, version, target],
+            env=env,
+            check=True,
+        )
+    else:
+        subprocess.run([sys.executable, "-c", SMOKE_ENV, version], check=True)
+
+
+def main() -> int:
+    setup_stdio()
+    args = parse_args()
+
+    # --target 路径规范化（~ 展开 + 相对路径补全，对齐框架 build_whl.py）
+    target = ""
+    if args.target:
+        target = os.path.expanduser(args.target)
+        target = str(Path(target).resolve())
+
+    # 1. 框架就位探测（扩展与框架同面合并安装）
+    ensure_framework(target)
+    # 2. 依赖检查 + 版本解析
+    ensure_build_dep()
+    version = project_version()
+    print(f"-- 版本来源: pyproject.toml version {version}")
+    # 3. 命名空间守卫 -> 构建 -> 产物校验
+    namespace_guard()
+    whl_path = build_wheel()
+    verify_wheel(whl_path, version)
+    # 4. 安装与完成提示
+    print()
+    print("===========================================")
+    print(" YomkServerPyExtension whl 构建成功!")
+    print("-------------------------------------------")
+    print(f" 产物: {whl_path}")
+    if target:
+        stale = [
+            Path(target) / "yomk" / "extension",
+            Path(target) / "yomk" / "msgs" / "extension",
+            Path(target) / "yomk" / "url" / "extension",
+        ]
+        for path in stale:
+            if path.is_dir():
+                print(f"-- 清理旧安装面: {path}（先清扩展旧叶子，落盘合并只覆盖同名文件）")
+                shutil.rmtree(path)
+        for dist_info in sorted(Path(target).glob("yomkserverpyextension-*.dist-info")):
+            print(f"-- 清理旧安装元数据: {dist_info}")
+            shutil.rmtree(dist_info)
+        print(f"-- 开始安装到指定目录（直装布局）: {target}")
+        install_target(whl_path, target)
+        print("-- 安装冒烟（PYTHONPATH 隔离 + 加载源断言）...")
+        run_smoke(version, target)
+        print("===========================================")
+        print(f" YomkServerPyExtension {version} 已安装到 {target}")
+        print(f" 验证(Linux/macOS): PYTHONPATH={target} {Path(sys.executable).stem} test/test_extension.py")
+        print(f" 验证(Windows PowerShell): $env:PYTHONPATH='{target}'; {Path(sys.executable).stem} test/test_extension.py")
+        print("===========================================")
+    else:
+        print("-- 开始安装到当前环境（框架所在 site-packages）...")
+        pip_install(whl_path, "")
+        run_smoke(version, "")
+        print("===========================================")
+        print(
+            f" YomkServerPyExtension 已安装到当前环境，"
+            f"可运行 {Path(sys.executable).stem} test/test_extension.py 验证"
+        )
+        print("===========================================")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
 ```
 
 ### README.md
 ````markdown
-# TemplateExtension 扩展
+# TemplateExtension —— 第三方扩展示例模板（yomk 命名空间并入形态）
 
-基于 [YomkServerPy](https://github.com/Solitude-5309/YomkServerPy) 框架的扩展模板，提供版本查询接口，可作为新扩展的开发起点。
+本模板演示第三方仓库如何为 YomkServerPy 提供扩展：**独立仓库只写
+`yomk/msgs/extension/`（消息类型）、`yomk/extension/`（运行时服务）与
+`yomk/url/extension/`（URL 常量池）三个目录**，
+安装到框架 site-packages 后按 PEP 420 命名空间与框架子包平级合并。
 
 ## 功能
 
-| URL | 功能 | 说明 |
-|-----|------|------|
-| `/ExtensionService/version` | 版本查询 | 返回扩展版本信息 |
+| URL                        | 功能     | 说明                                                             |
+|----------------------------|--------|----------------------------------------------------------------|
+| `/ExtensionService/version` | 版本查询 | 无请求包，回 `String` 包（`"extension v<版本>"`）                      |
+| `/ExtensionService/echo`    | 回显     | 请求 `ExtEchoReq{text}`，应答 `ExtEchoRsp{text}`（原样回显，req/rsp 分型） |
 
-## 前置条件
+## 框架要素对照表
 
-- Python >= 3.10
-- YomkServerPy 已安装到系统
+模板以最小业务覆盖框架扩展接入的全部核心要素：
 
-## 安装
+| # | 框架要素 | 演示落点 |
+| --- | --- | --- |
+| 1 | 服务生命周期（init 非 0 回滚 / deinit 钩子） | `ExtensionService` |
+| 2 | URL 路由与内省（`install_func` 三参 TYPE_NAME、四参 DESC） | version（无包）+ echo（带包） |
+| 3 | 自定义消息收发（继承 `YomkMsg`、`unpack` 判真假） | echo |
+| 4 | 标准消息（`String`） | version |
+| 5 | 失败分支（unpack 判假 → `Failed` + `r.error`） | echo |
+| 6 | 链式 API（`extension()` 薄封装统一请求接口） | `yomk/extension/builder.py` |
+| 7 | 同步与异步请求（`request()` / `async_cb(cb).request()`） | 测试程序（客户端侧） |
+| 8 | 注册与所有权（`srv(Cls).create()` 显式注册、弱绑定） | 测试程序注册行 |
+| 9 | 构建与导出（PEP 420 叶子并入 site-packages） | pyproject.toml + build_whl.py |
+| 10 | 发送侧载荷放行（裸值直传、接收端自守卫，Python 特有） | echo 裸值错型用例 |
 
-```bash
-bash install.sh            # 交互式，前置路径默认取 $YOMK_PREFIX_PATH，可交互修改
+**明确不演示**（框架能力而非扩展接入要素，README 指路 docs）：`call()` 服务内直调、
+服务端侧异步、event_loop/boot 域。
+
+## 目录结构
+
 ```
-
-> 扩展与 YomkServerPy 安装到一起：扩展包装入框架安装路径下的 site-packages（已在 PYTHONPATH 内），安装后任意终端可 `import TemplateExtension`。
-> 测试程序不随扩展安装，就地在模板目录下 `test/` 运行验证。
-> 若未配置 `YOMK_PREFIX_PATH` 环境变量，脚本会提示警告，此时手动输入 YomkServerPy 安装路径即可。
-
-## 工程结构
-
-```
-TemplateExtension/
-├── TemplateExtension/
-│   ├── __init__.py          # 包入口（re-export 扩展版本号与服务类）
-│   ├── version.py           # 扩展版本号 EXTENSION_VERSION（单一来源）
-│   └── extension_service.py # 服务实现
-├── test/
-│   └── test_template_extension.py  # 测试程序（就地运行，不随扩展安装）
-├── install.sh               # 扩展安装脚本（交互式）
+template/extension/
+├── src/yomk/               # 扩展源树（与框架同构：只写自己的叶子目录）
+│   ├── msgs/extension/     # 消息子包（并入框架 yomk.msgs 包）
+│   │   ├── __init__.py             #   导出 ExtEchoReq / ExtEchoRsp
+│   │   ├── ExtensionMsg.py         #   消息类型定义
+│   │   └── py.typed
+│   ├── extension/          # 运行时域子包（并入框架 yomk 命名空间段，与框架各域同构：builder + 类型桩）
+│   │   ├── __init__.py             #   __version__ + 导出 extension/ExtensionBuilder/ExtensionService
+│   │   ├── __init__.pyi            #   类型桩
+│   │   ├── builder.py              #   extension 域 builder（version() 无参 + echo(req) 带参终结）
+│   │   ├── builder.pyi             #   类型桩
+│   │   ├── ExtensionService.py     #   运行时服务（YomkService 子类，/echo 与 /version 端点）
+│   │   └── py.typed
+│   └── url/extension/      # URL 常量池子包（并入框架 yomk.url 常量池，与 yomk/url/ctx 同构）
+│       ├── __init__.py             #   EXTENSION_ECHO / EXTENSION_VERSION 端点常量 + 对应 *_DESC 内省描述
+│       ├── __init__.pyi            #   类型桩
+│       └── py.typed
+├── test/test_extension.py
+├── pyproject.toml          # 扩展打包面（whl 只含三棵叶子树，版本唯一来源 [project] version）
+├── build_whl.py            # 构建 + 安装脚本（守卫 + 产物校验 + pip 安装 + import 冒烟）
 └── README.md
 ```
 
-## 使用示例
+## 命名空间纪律（必须遵守）
 
-将以下完整程序拷贝为 main.py，安装扩展后可直接运行：
+框架的 `yomk/` 与 `yomk/url/` 层是 **PEP 420 命名空间包**（无 `__init__.py`，
+`import yomk` 不加载任何子模块、`yomk.__file__ is None`）；`yomk/msgs/` 层自
+标准工具层起为常规包（有 `__init__.py`，顶层导出 YomkMsg/unpack/
+UnpackResult 与 std 类 9 个）。第三方扩展依赖包合并机制与框架共存，因此：
+
+- 扩展仓库**不得创建或覆盖** `yomk/__init__.py`、`yomk/msgs/__init__.py` 或
+  `yomk/url/__init__.py`（build_whl.py 构建前会做守卫检查）；
+- 只新增自己的叶子目录（本模板为 `yomk/msgs/extension/`、`yomk/extension/` 与 `yomk/url/extension/`）；
+- 扩展域的 `__init__.py` 内自带版本常量（框架各域由构建期注入
+  `_version.py`，扩展可简化为普通常量）。
+
+## 第三方运行时服务纪律
+
+框架只拉起 5 个内置服务，**不做隐式发现**。扩展服务由使用方显式注册：
 
 ```python
-import YomkApi
-from TemplateExtension import ExtensionService
+from yomk.server import server
+from yomk.extension import ExtensionService
 
-YomkApi.init()
-
-# 注册 ExtensionService（扩展服务需先注册才能使用）
-YomkApi.new_service(ExtensionService, "/ExtensionService")
-
-# 版本查询请求
-resp = YomkApi.request("/ExtensionService/version", None)
-if resp.status == YomkApi.ResStatus.eOk:
-    print(f"version: {resp.data}")  # 输出: TemplateExtension v0.0.1
+server().async_thread(1).init()
+server().srv(ExtensionService).create()   # 显式注册后 /ExtensionService/* 才可达
 ```
+
+## 安装与验证
+
+```bash
+python3 build_whl.py                   # 构建 + 安装到当前环境（须已装框架；--target DIR 装入指定目录），
+                                       # 结尾输出可直接复制的验证命令
+python3 test/test_extension.py         # 就地运行测试（退出码 0 = 通过）
+```
+
+Windows（PowerShell）: 命令名换为 python（`python build_whl.py`、`python test/test_extension.py`），其余一致；脚本结尾输出的验证命令已按当前平台给出。
+
+## 使用示例
+
+安装后拷贝为独立脚本可直接运行：
+
+```python
+from yomk.server import server
+from yomk.msgs.extension import ExtEchoReq, ExtEchoRsp
+from yomk.extension import ExtensionService, extension
+from yomk.url.extension import EXTENSION_ECHO, EXTENSION_VERSION   # 扩展 URL 常量（并入框架 yomk.url 常量池）
+
+server().async_thread(1).init()
+server().srv(ExtensionService).create()   # 显式注册后 /ExtensionService/* 才可达
+
+# 版本查询：统一请求接口（URL 常量）与扩展链式域入口等价
+server().url(EXTENSION_VERSION).request()              # data 为 String 包 "extension v0.0.1"
+extension().version()                                  # 同上（builder 薄封装）
+
+# 回显：链式带参终结与统一请求接口等价
+extension().echo(ExtEchoReq("hi"))                     # data 为 ExtEchoRsp 包，text == "hi"
+server().url(EXTENSION_ECHO).msg(ExtEchoReq("hi")).request()   # 同上
+```
+
+extension 域 builder 与框架各域同构，遵循三条 API 形态纪律：
+
+1. **builder 是模块自己的 API**——只封装本模块自有接口（模板仅无参 `version()`
+   与带参 `echo(req)` 两个终结，带参形态为真实业务主要形态），不重复框架通用
+   请求链路；新增业务终结方法时在 `yomk/extension/builder.py` 按同风格追加。
+2. **builder 可省略**（可选件）：不提供时须在运行时域 `__init__` 或 URL 常量池
+   注释中写明统一请求调用形态，并说明各 URL 常量的功能作用。
+3. **推荐优先使用统一请求接口**（框架封装好的统一请求形态，屏蔽 URL 之下的路由细节）：
+
+```python
+server().url(EXTENSION_ECHO).msg(ExtEchoReq("hi")).request()
+```
+
+## 消息定义标准（必须遵守）
+
+扩展消息类**继承框架 `YomkMsg`**（`from yomk.msgs import YomkMsg`），继承即得
+运行期类型名 `TYPE_NAME`（自动生成全限定名如 `yomk.msgs.extension.ExtEchoReq`，
+随类重命名自动跟随，**禁止手写**）：
+
+```python
+from yomk.msgs import YomkMsg
+
+class ExtEchoReq(YomkMsg):
+    def __init__(self, text):
+        self.text = text
+```
+
+三条消费规则（框架服务同规，见 `template/extension/src/yomk/extension/ExtensionService.py`）：
+
+1. **端点声明**：`install_func("/echo", self.echo, ExtEchoReq.TYPE_NAME, EXTENSION_ECHO_DESC)`
+   ——第三参一律传 `msg.TYPE_NAME`，禁止手写字面量；第四参内省描述（五章节 `*_DESC` 常量，与 URL 同置 `yomk.url.extension` 常量池）为**推荐惯例而非强制**（见 `docs/YomkServer.md`「内省描述惯例」），可省略；
+2. **端点体内精确校验**（框架不做分发校验，责任在端点作者）：
+   `r = unpack(msg, ExtEchoReq)` → `if not r: return Response(Failed, r.error)`
+   ——失败文案由 unpack 生成（期望/实际双侧均为 TYPE_NAME），零手写；命中字段取 `r.msg.<field>`
+3. **调用方构造**：`server().url(EXTENSION_ECHO).msg(ExtEchoReq("hi")).request()`
+   ——发送侧载荷任意（裸值也可直传），强类型由端点自行 `unpack` 守卫：传错类型时端点判假返回 `Failed` + 实际类型文案（`msg is not ...`），不再入口 `TypeError`。
 ````
+
+**运行输出**（实测：框架 `build_whl.py --target <临时目录>` 装框架后，扩展 `build_whl.py --target <同一目录>` 落盘合并装扩展，`PYTHONPATH=<临时目录>` 隔离运行 `python3 test/test_extension.py`（不装 site-packages、不动系统环境），YomkServerPy 2.6.14）：
+
+```text
+[2026-12-14 16:38:03.630] [INFO ] [test_extension] [32] version: framework=2.6.14 extension=0.0.1
+[2026-12-14 16:38:03.630] [INFO ] [ExtensionService::init] [25] install func [ /echo /version ] to  /ExtensionService
+[2026-12-14 16:38:03.630] [INFO ] [test_extension] [47] extension version OK: extension v0.0.1
+[2026-12-14 16:38:03.630] [INFO ] [test_extension] [57] extension echo OK: hello 世界
+[2026-12-14 16:38:03.630] [INFO ] [test_extension] [73] extension async OK: async
+[2026-12-14 16:38:03.630] [INFO ] [test_extension] [87] all 6 cases PASS
+```

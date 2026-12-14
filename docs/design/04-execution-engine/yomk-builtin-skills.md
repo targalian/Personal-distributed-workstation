@@ -5,12 +5,12 @@
 
 | 技能 | 用途 | 激活条件 |
 |---|---|---|
-| yomkserverpy-modular | Yomk Python 服务、消息和独立工程 | Yomk 任务，排除明确 C++ 任务 |
+| yomkserverpy-modular | YomkServerPy 2.6.16 官方技能（`SKILL.md`、`reference.md`、`examples.md`、`YomkMsg.md`），与内置框架版本一致 | Yomk 任务，排除明确 C++ 任务 |
 | yomkserver-modular | Yomk C++17 服务与工程骨架 | 同时包含 Yomk 与 C++/cpp 标记 |
 | lan-mesh-yomk | 工作站实例级服务、兼容门面和生命周期 | lan_mesh、工作站等工程标记 |
 
 三个技能默认供 station、secretary、pm、worker 使用，属于知识参考，不增加工具或部署权限。
-入口使用标准 name/description/metadata front matter；工作站从 metadata 读取分类、标签、
+官方 Python 入口仅声明 name 和 description。其他入口使用 name/description/metadata front matter；工作站从 metadata 读取分类、标签、
 默认角色、版本与 activation，同时继续兼容旧技能的顶层字段。
 
 ## 发现与分发
@@ -19,14 +19,14 @@ SkillRegistry 合并包内技能与既有外部 skills 目录，外部同目录�
 扫描不存在的外部目录时仍能注册内置技能，无需创建或修改 site-packages。源码部署继续使用
 根 skills 目录；安装部署的外部技能目录回落到 `~/.lan_mesh/skills`。
 
-原有下载包字段保留，新增 resources 字典，携带 reference.md、examples.md、upstream-skill.md、
-UPSTREAM.md 和 LICENSE.txt。Worker 只写入这五个固定资源文件名，旧 Worker 仍可读正文和 reference。
-上游的完整指引及示例保留在资源文件中，简明入口区分独立工程模板与工作站实例封装。
+下载包以 `content` 和 `reference` 保持旧 Worker 兼容。两种语言的 `resources` 都包含
+`reference.md`、`examples.md`、`UPSTREAM.md` 和 `LICENSE.txt`。仅 C++ 技能保留
+`upstream-skill.md`。Python 技能直接使用官方 `SKILL.md`，消息协议见同目录的 `YomkMsg.md`。
 
 ## 任务提示词
 
 `skill_knowledge.append_builtin_guidance` 根据任务描述按 any/all/unless 规则选择内置技能。
-不匹配或空任务描述不激活；只注入简明 SKILL.md 正文与资料目录，参考长文按需读取。
+不匹配或空任务描述不激活；只注入 SKILL.md 正文与资料目录，参考长文按需读取。
 同一提示词通过标题标记去重；普通天气、摘要或 Python 任务不附加 Yomk 指令。
 
 运行时没有缓存也能使用包内技能；PM 自定义角色提示词保留，相关任务追加知识。
