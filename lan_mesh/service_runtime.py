@@ -9,9 +9,8 @@ from typing import Any, Callable
 
 from starlette.concurrency import run_in_threadpool
 
-from ._vendor.yomkserverpy.YomkServerPy import (
-    ResStatus, YomkResponse, YomkServer, YomkService,
-)
+from ._vendor.yomk.server import YomkServer, YomkService
+from ._vendor.yomk.msgs.server import ResStatus, Response
 
 
 class ServiceError(Exception):
@@ -91,7 +90,7 @@ class ServiceRuntime:
             if self._operations[url]:
                 raise TypeError(f"Use await runtime.request for async operation: {url}")
             result = self.server.request(url, ServiceCall(arguments))
-            if result.status != ResStatus.eOk:
+            if result.status != ResStatus.Succeeded:
                 raise ServiceError(503, result.msg)
             return result.data
 
@@ -125,10 +124,10 @@ class ServiceRuntime:
 
     @staticmethod
     def _wrap(handler: Callable) -> Callable:
-        def invoke(call: ServiceCall) -> YomkResponse:
+        def invoke(call: ServiceCall) -> Response:
             if not isinstance(call, ServiceCall):
-                return YomkResponse(ResStatus.eInvalid, "Expected ServiceCall")
-            return YomkResponse(ResStatus.eOk, "ok", handler(**call.arguments))
+                return Response(ResStatus.Invalid, "Expected ServiceCall")
+            return Response(ResStatus.Succeeded, "ok", handler(**call.arguments))
         return invoke
 
     async def request(self, url: str, /, **arguments: Any) -> Any:
@@ -140,7 +139,7 @@ class ServiceRuntime:
                 result = self.server.request(url, call)
             else:
                 result = await run_in_threadpool(self.server.request, url, call)
-            if result.status != ResStatus.eOk:
+            if result.status != ResStatus.Succeeded:
                 raise ServiceError(503, result.msg)
             if inspect.isawaitable(result.data):
                 return await result.data
@@ -152,10 +151,12 @@ class ServiceRuntime:
             if self.closed:
                 return []
             response = self.server.request("/YomkServerInfo/all")
+        if response.status != ResStatus.Succeeded:
+            return []
         return [
             {"service": item.service_name,
              "operations": [info.func_name for info in item.funcs]}
-            for item in response.data
+            for item in response.data.items
         ]
 
     def wait_idle(self, timeout: float | None = None) -> bool:

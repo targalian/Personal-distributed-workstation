@@ -3,7 +3,7 @@
 from typing import Any
 from contextlib import nullcontext
 
-from ._vendor.yomkserverpy.YomkServerPy import YomkServer, YomkService
+from ._vendor.yomk.server import YomkServer, YomkService
 from .service_runtime import get_service_runtime
 
 

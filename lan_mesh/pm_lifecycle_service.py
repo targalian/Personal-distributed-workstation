@@ -4,7 +4,7 @@ import threading
 from functools import wraps
 from typing import Any
 
-from ._vendor.yomkserverpy.YomkServerPy import YomkService
+from ._vendor.yomk.server import YomkService
 from .logger import get_logger
 from .service_runtime import get_service_runtime
 from .protocol import Task

@@ -10,7 +10,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from lan_mesh._vendor.yomkserverpy.YomkServerPy import ResStatus, YomkService
+from lan_mesh._vendor.yomk.msgs.server import ResStatus
+from lan_mesh._vendor.yomk.server import YomkService
 from lan_mesh.database import Database
 from lan_mesh.protocol import HostRecord, Task
 from lan_mesh.service_runtime import ServiceCall, ServiceError, ServiceRuntime
@@ -48,10 +49,10 @@ def test_real_framework_dispatch_and_introspection():
         service.set_name("/Echo")
         runtime.register(service, {"echo": lambda value: {"value": value}})
         result = runtime.server.request("/Echo/echo", ServiceCall({"value": 17}))
-        assert result.status == ResStatus.eOk and result.data == {"value": 17}
+        assert result.status == ResStatus.Succeeded and result.data == {"value": 17}
         assert {"service": "/Echo", "operations": ["/echo"]} in runtime.describe()
         invalid = runtime.server.request("/Echo/echo", {"value": 17})
-        assert invalid.status == ResStatus.eInvalid
+        assert invalid.status == ResStatus.Invalid
         with pytest.raises(ValueError, match="already registered"):
             runtime.register(service, {"echo": lambda value: value})
     finally:

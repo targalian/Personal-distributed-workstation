@@ -318,8 +318,8 @@ MAPPING = {
     "lan_mesh/service_runtime.py": "08-infrastructure",
     "lan_mesh/service_context.py": "08-infrastructure",
     "lan_mesh/service_http.py": "08-infrastructure",
-    "lan_mesh/_vendor/yomkserverpy/": (
-        "08-infrastructure", "YomkServerPy 1.4.20 固定源码、Apache-2.0 许可证及上游变更记录"),
+    "lan_mesh/_vendor/yomk/": (
+        "08-infrastructure", "YomkServerPy 2.6.16 固定源码、Apache-2.0 许可证及上游变更记录"),
     "lan_mesh/error_tracker.py": "08-infrastructure",
     "lan_mesh/host_rating.py": "08-infrastructure",
     "lan_mesh/preflight.py": "08-infrastructure",

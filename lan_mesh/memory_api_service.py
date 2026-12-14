@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from ._vendor.yomkserverpy.YomkServerPy import YomkServer
+from ._vendor.yomk.server import YomkServer
 from .component_service import call_component
 from .memory_service import MemoryService
 from .service_context import StationService, StationServiceContext

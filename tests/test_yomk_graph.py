@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from lan_mesh._vendor.yomk_graph import GraphServer
-from lan_mesh._vendor.yomkserverpy.YomkServerPy import YomkService
+from lan_mesh._vendor.yomk.server import YomkService
 from lan_mesh.service_runtime import ServiceRuntime
 from lan_mesh.yomk_graph import close_graph_viewer, install_graph_viewer
 

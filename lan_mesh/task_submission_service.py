@@ -1,6 +1,6 @@
 """Task submission HTTP service adapting to the shared synchronous scheduling service."""
 
-from ._vendor.yomkserverpy.YomkServerPy import YomkServer
+from ._vendor.yomk.server import YomkServer
 from .service_context import StationService, StationServiceContext
 from .service_runtime import get_service_runtime
 from .task_scheduling_service import get_scheduling_service

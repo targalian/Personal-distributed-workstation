@@ -32,7 +32,7 @@ class RuntimeGraph:
         response = server.request("/YomkServerInfo/all")
         self._infos = [dict(name=item.service_name, functions=[
             dict(name=f.func_name, message=f.msg_name, description=f.description)
-            for f in item.funcs]) for item in response.data]
+            for f in item.funcs]) for item in response.data.items]
 
     @contextmanager
     def invocation(self, url: str) -> Iterator[None]:

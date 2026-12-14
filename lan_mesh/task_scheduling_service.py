@@ -4,7 +4,7 @@ import threading
 import uuid as _uuid
 from typing import Any
 
-from ._vendor.yomkserverpy.YomkServerPy import YomkService
+from ._vendor.yomk.server import YomkService
 from .logger import get_logger
 from .protocol import Task
 from .http_retry import auth_headers

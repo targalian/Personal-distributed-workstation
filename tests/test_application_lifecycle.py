@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from lan_mesh._vendor.yomkserverpy.YomkServerPy import YomkService
+from lan_mesh._vendor.yomk.server import YomkService
 from lan_mesh.application_lifecycle import shutdown_application, stop_signal, wait_for_stop
 from lan_mesh.event_bus import EventBus
 from lan_mesh.mcp_gateway import MCPGateway

@@ -5,7 +5,7 @@ import json
 
 from .logger import get_logger
 from .service_context import StationService, StationServiceContext
-from ._vendor.yomkserverpy.YomkServerPy import YomkServer
+from ._vendor.yomk.server import YomkServer
 
 logger = get_logger("task_service")
 

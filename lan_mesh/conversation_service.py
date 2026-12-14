@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from ._vendor.yomkserverpy.YomkServerPy import YomkService
+from ._vendor.yomk.server import YomkService
 from .service_runtime import ServiceError, get_service_runtime
 
 

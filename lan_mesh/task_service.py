@@ -6,7 +6,7 @@ from starlette.concurrency import run_in_threadpool
 from .logger import get_logger
 from .service_context import StationService, StationServiceContext
 from .service_runtime import ServiceError
-from ._vendor.yomkserverpy.YomkServerPy import YomkServer
+from ._vendor.yomk.server import YomkServer
 
 logger = get_logger("task_service")
 

@@ -14,7 +14,7 @@
 | error_tracker.py | F1.4: 本地错误聚合追踪 |
 | event_bus.py | Station 事件总线 (M5)。 |
 | host_rating.py | 主机评级系统 — 基于硬件配置自动计算能力等级 |
-| lan_mesh/_vendor/yomkserverpy/ | YomkServerPy 1.4.20 固定源码、Apache-2.0 许可证及上游变更记录 |
+| lan_mesh/_vendor/yomk/ | YomkServerPy 2.6.16 固定源码、Apache-2.0 许可证及上游变更记录 |
 | logger.py | LAN Mesh 结构化日志系统 |
 | preflight.py | 启动前自检模块 - 在程序启动时检查所有前置条件 |
 | service_context.py | Explicit Station service dependencies and Secretary availability policy. |

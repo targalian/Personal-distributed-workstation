@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 
-from ._vendor.yomkserverpy.YomkServerPy import YomkServer, YomkService
+from ._vendor.yomk.server import YomkServer, YomkService
 from .service_runtime import ServiceError
 
 
