@@ -98,7 +98,31 @@ class PythonObserver:
             self._suppress.reset(token)
 
     def _resources(self):
-        return {}, ["资源元信息采集未为 2.6.16 适配；仅保留服务拓扑"]
+        # Only whitelisted metadata. Never call Context GET or serialize values/callbacks.
+        resources, warnings = {}, []
+        queries = [
+            ("/YomkContext", lambda groups: [
+                dict(group=group.group_name, keys=[
+                    dict(name=key.key, message=key.type_name, monitors=key.monitor_count,
+                         async_monitors=key.async_monitor_count, checker_on=key.enable_checker)
+                    for key in group.keys]) for group in groups]),
+            ("/YomkEventLoop", lambda loops: [
+                dict(name=loop.loop_name, running=loop.running, pending=loop.pending_count,
+                     message=loop.msg_name, has_default_func=loop.has_default_handle_func)
+                for loop in loops]),
+            ("/YomkFunctionPool", lambda funcs: [
+                dict(name=func.func_name, message=func.msg_name, description=func.description)
+                for func in funcs]),
+        ]
+        for service, convert in queries:
+            try:
+                response = self.server.request(service + "/all")
+                if response.status != ResStatus.Succeeded:
+                    raise RuntimeError("metadata query rejected")
+                resources[service] = convert(response.data.items)
+            except Exception:
+                warnings.append(service + " 的资源元信息暂不可用；服务清单仍可查看。")
+        return resources, warnings
 
     def export(self, path):
         write_snapshot(path, self.snapshot())

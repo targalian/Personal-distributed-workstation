@@ -6,6 +6,9 @@ import pytest
 
 from lan_mesh._vendor.yomk import ctx, event_loop, fn_pool, log, server, srv_info
 from lan_mesh._vendor.yomk.msgs import YomkMsg
+from lan_mesh._vendor.yomk.msgs.ctx import ContextOpts
+from lan_mesh._vendor.yomk.msgs.event_loop import EventLoopOpts
+from lan_mesh._vendor.yomk.msgs.fn_pool import FunctionOpts
 from lan_mesh._vendor.yomk.msgs.server import ResStatus, Response
 from lan_mesh._vendor.yomk.server import YomkServer, YomkService
 from lan_mesh._vendor.yomk_graph import PythonObserver
@@ -83,11 +86,53 @@ def test_observer_snapshot_and_shutdown(runtime: ServiceRuntime) -> None:
         snapshot = observer.snapshot()
         assert snapshot["version"] == "2.6.16"
         assert any(item["name"] == "/Echo" for item in snapshot["services"])
-        assert snapshot["resources"] == {}
-        assert "资源元信息采集未为 2.6.16 适配；仅保留服务拓扑" in snapshot["warnings"]
+        assert set(snapshot["resources"]) == {"/YomkContext"}
+        assert isinstance(snapshot["resources"]["/YomkContext"], list)
+        for service in ("/YomkEventLoop", "/YomkFunctionPool"):
+            assert service + " 的资源元信息暂不可用；服务清单仍可查看。" in snapshot["warnings"]
         runtime.close()
         with pytest.raises(RuntimeError):
             observer.snapshot()
+
+
+def test_observer_resource_metadata() -> None:
+    instance = YomkServer.create(async_thread_count=2)
+    try:
+        instance.start_service(["/YomkServerInfo", "/YomkContext", "/YomkEventLoop", "/YomkFunctionPool"])
+        message = ServiceCall.TYPE_NAME
+        entry = ContextOpts("job", ServiceCall({"value": "private"}))
+        loop = EventLoopOpts("jobs", lambda call: call, message)
+        func = FunctionOpts("echo", lambda call: call, message, "Echo")
+        assert instance.request("/YomkContext/create", entry).status == ResStatus.Succeeded
+        assert instance.request("/YomkEventLoop/start", loop).status == ResStatus.Succeeded
+        assert instance.request("/YomkFunctionPool/install", func).status == ResStatus.Succeeded
+        with PythonObserver(instance) as observer:
+            snapshot = observer.snapshot()
+        assert snapshot["edges"] == []
+        assert snapshot["resources"] == {
+            "/YomkContext": [{"group": "main", "keys": [
+                {"name": "job", "message": message, "monitors": 0,
+                 "async_monitors": 0, "checker_on": False},
+            ]}],
+            "/YomkEventLoop": [{"name": "jobs", "running": True, "pending": 0,
+                                "message": message, "has_default_func": True}],
+            "/YomkFunctionPool": [{"name": "echo", "message": message, "description": "Echo"}],
+        }
+    finally:
+        instance.shutdown()
+
+
+def test_observer_continues_after_missing_event_loop() -> None:
+    instance = YomkServer.create(async_thread_count=2)
+    try:
+        instance.start_service(["/YomkServerInfo", "/YomkContext", "/YomkFunctionPool"])
+        with PythonObserver(instance) as observer:
+            snapshot = observer.snapshot()
+        assert set(snapshot["resources"]) == {"/YomkContext", "/YomkFunctionPool"}
+        assert snapshot["resources"]["/YomkFunctionPool"] == []
+        assert "/YomkEventLoop 的资源元信息暂不可用；服务清单仍可查看。" in snapshot["warnings"]
+    finally:
+        instance.shutdown()
 
 
 def test_observer_capture(runtime: ServiceRuntime) -> None:
